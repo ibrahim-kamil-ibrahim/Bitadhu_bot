@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: telegram-shop-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: WEBAPP_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SHEET_ID
+        sync: false
+      - key: GOOGLE_CREDS_JSON
+        sync: false
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: SHOP_NAME
+        value: Dukaana Koo
+      - key: CURRENCY
+        value: ETB
+      - key: TELEBIRR_ACCOUNT
+        sync: false
+      - key: CBE_BIRR_ACCOUNT
+        sync: false
+      - key: ORDER_RATE_LIMIT
+        value: "5"
+      - key: ORDER_RATE_WINDOW
+        value: "60"
+      - key: PYTHON_VERSION
+        value: 3.12.3

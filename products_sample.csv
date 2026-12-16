@@ -1,0 +1,5 @@
+id,name,category,price,image,description,stock,active
+1,Buna Harar (1kg),Nyaata,850,https://example.com/buna.jpg,Buna Harar sirriitti kolfame,20,TRUE
+2,Damma qulqulluu (500g),Nyaata,600,,Damma uumamaa,8,TRUE
+3,Kophee gogaa,Uffata,2400,,Kophee gogaa dhugaa,5,TRUE
+4,Shamma aadaa,Uffata,1800,,Harkaan hojjetame,,TRUE
