@@ -37,7 +37,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 # Config (all from environment variables, never hard-code secrets)
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "missing-token")
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "000000000:REPLACE_ME_WITH_REAL_BOT_TOKEN")
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "")
 PUBLIC_URL = os.environ.get("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
