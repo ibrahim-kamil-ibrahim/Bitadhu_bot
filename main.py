@@ -1,0 +1,1050 @@
+"""
+Telegram Shop backend: FastAPI + aiogram 3 webhook + Google Sheets.
+Run:  uvicorn main:app --host 0.0.0.0 --port $PORT
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import html
+import json
+import logging
+import os
+import random
+import time
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from urllib.parse import parse_qsl
+
+import gspread
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    Update,
+    WebAppInfo,
+)
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+# Config (all from environment variables, never hard-code secrets)
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "missing-token")
+ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
+WEBAPP_URL = os.environ.get("WEBAPP_URL", "")
+PUBLIC_URL = os.environ.get("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
+SHEET_ID = os.environ.get("SHEET_ID", "")
+GOOGLE_CREDS_JSON = os.environ.get("GOOGLE_CREDS_JSON", "{}")
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET") or hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:48]
+USE_POLLING = os.getenv("USE_POLLING", "0") == "1"
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+SHOP_NAME = os.getenv("SHOP_NAME", "Dukaana Koo")
+CURRENCY = os.getenv("CURRENCY", "ETB")
+CACHE_TTL = int(os.getenv("PRODUCT_CACHE_SECONDS", "60"))
+ORDER_RATE_LIMIT = int(os.getenv("ORDER_RATE_LIMIT", "5"))
+ORDER_RATE_WINDOW = int(os.getenv("ORDER_RATE_WINDOW", "60"))
+TELEBIRR_ACCOUNT = os.environ.get("TELEBIRR_ACCOUNT", "")
+CBE_BIRR_ACCOUNT = os.environ.get("CBE_BIRR_ACCOUNT", "")
+MAX_BODY_BYTES = 65536
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("shop")
+
+bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+dp = Dispatcher()
+router = Router()
+dp.include_router(router)
+
+# --------------------------------------------------------------------------
+# Google Sheets layer (gspread is blocking -> always run in a thread)
+# --------------------------------------------------------------------------
+PRODUCT_HEADERS = ["id", "name", "category", "price", "image", "description", "stock", "active"]
+ORDER_HEADERS = ["order_id", "created_at", "user_id", "username", "name", "phone",
+                 "address", "note", "items", "total", "status", "payment_status", "payment_photo"]
+USER_HEADERS = ["user_id", "username", "first_name", "joined"]
+
+_gc = None
+_sh = None
+_product_cache = {"at": 0.0, "data": None}
+
+
+def _sheet():
+    global _gc, _sh
+    if _sh is None:
+        _gc = gspread.service_account_from_dict(json.loads(GOOGLE_CREDS_JSON))
+        _sh = _gc.open_by_key(SHEET_ID)
+    return _sh
+
+
+def _ws(title: str, headers: list[str]):
+    sh = _sheet()
+    try:
+        return sh.worksheet(title)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=title, rows=1000, cols=len(headers))
+        ws.append_row(headers)
+        return ws
+
+
+def _truthy(v) -> bool:
+    return str(v).strip().lower() in {"true", "1", "yes", "eeyyee", "x", "\u2713"}
+
+
+def _load_products_sync() -> list[dict]:
+    ws = _ws("Products", PRODUCT_HEADERS)
+    rows = ws.get_all_records()
+    out = []
+    for r in rows:
+        pid = str(r.get("id", "")).strip()
+        if not pid or not _truthy(r.get("active", "TRUE")):
+            continue
+        try:
+            price = float(str(r.get("price", 0)).replace(",", ""))
+        except (TypeError, ValueError):
+            continue
+        if price < 0:
+            continue
+        stock_raw = str(r.get("stock", "")).strip()
+        out.append({
+            "id": pid,
+            "name": str(r.get("name", "")).strip(),
+            "category": str(r.get("category", "")).strip() or "Kan biraa",
+            "price": price,
+            "image": str(r.get("image", "")).strip(),
+            "description": str(r.get("description", "")).strip(),
+            "stock": int(stock_raw) if stock_raw.isdigit() else None,
+            "active": True,
+        })
+    return out
+
+
+async def get_products(force: bool = False) -> list[dict]:
+    if not force and _product_cache["data"] is not None and time.time() - _product_cache["at"] < CACHE_TTL:
+        return _product_cache["data"]
+    try:
+        data = await asyncio.to_thread(_load_products_sync)
+    except Exception:
+        log.exception("sheets read failed; using cached products")
+        if _product_cache["data"] is not None:
+            return _product_cache["data"]
+        raise
+    _product_cache["at"] = time.time()
+    _product_cache["data"] = data
+    return data
+
+
+def invalidate_product_cache() -> None:
+    _product_cache["at"] = 0.0
+    _product_cache["data"] = None
+
+
+# --------------------------------------------------------------------------
+# Telegram initData validation (prevents fake orders)
+# --------------------------------------------------------------------------
+def validate_init_data(init_data: str, max_age: int = 86400) -> dict:
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        received = pairs.pop("hash")
+        check = "\n".join(f"{k}={pairs[k]}" for k in sorted(pairs))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, received):
+            raise ValueError("bad hash")
+        if time.time() - int(pairs.get("auth_date", 0)) > max_age:
+            raise ValueError("expired")
+        user = json.loads(pairs["user"])
+        if not isinstance(user, dict) or "id" not in user:
+            raise ValueError("bad user")
+        return user
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+        raise HTTPException(status_code=401, detail=f"Invalid Telegram session: {e}")
+
+
+# --------------------------------------------------------------------------
+# API models
+# --------------------------------------------------------------------------
+class Item(BaseModel):
+    id: str
+    qty: int = Field(ge=1, le=50)
+
+
+class Customer(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    phone: str = Field(min_length=7, max_length=20)
+    address: str = Field(min_length=3, max_length=200)
+    note: str = Field(default="", max_length=300)
+
+
+class OrderIn(BaseModel):
+    initData: str
+    customer: Customer
+    items: list[Item] = Field(min_length=1, max_length=30)
+
+
+# --------------------------------------------------------------------------
+# Order / stock helpers (all blocking gspread calls run in a thread)
+# --------------------------------------------------------------------------
+def money(v: float) -> str:
+    v = float(v)
+    if v.is_integer():
+        return f"{v:,.0f} {CURRENCY}"
+    return f"{v:,.2f} {CURRENCY}"
+
+
+def new_order_id() -> str:
+    return datetime.now().strftime("%y%m%d") + "-" + str(random.randint(1000, 9999))
+
+
+_order_lock = asyncio.Lock()
+
+
+def _append_order_sync(row: list):
+    _ws("Orders", ORDER_HEADERS).append_row(row, value_input_option="USER_ENTERED")
+
+
+def _delete_order_sync(order_id: str):
+    ws = _ws("Orders", ORDER_HEADERS)
+    cell = ws.find(order_id, in_column=1)
+    if cell:
+        ws.delete_rows(cell.row)
+
+
+def _find_order_sync(order_id: str):
+    ws = _ws("Orders", ORDER_HEADERS)
+    cell = ws.find(order_id, in_column=1)
+    if not cell:
+        return None
+    return ws.row_values(cell.row)
+
+
+def _set_order_status_sync(order_id: str, status: str):
+    ws = _ws("Orders", ORDER_HEADERS)
+    cell = ws.find(order_id, in_column=1)
+    if not cell:
+        return None
+    ws.update_cell(cell.row, ORDER_HEADERS.index("status") + 1, status)
+    return ws.row_values(cell.row)
+
+
+def _set_payment_status_sync(order_id: str, status: str):
+    ws = _ws("Orders", ORDER_HEADERS)
+    cell = ws.find(order_id, in_column=1)
+    if not cell:
+        return None
+    ws.update_cell(cell.row, ORDER_HEADERS.index("payment_status") + 1, status)
+    return ws.row_values(cell.row)
+
+
+def _set_order_photo_sync(order_id: str, file_id: str):
+    ws = _ws("Orders", ORDER_HEADERS)
+    cell = ws.find(order_id, in_column=1)
+    if not cell:
+        return None
+    ws.update_cell(cell.row, ORDER_HEADERS.index("payment_photo") + 1, file_id)
+    return ws.row_values(cell.row)
+
+
+def _recent_orders_sync(n: int) -> list[list]:
+    ws = _ws("Orders", ORDER_HEADERS)
+    return ws.get_all_values()[1:][-n:]
+
+
+def _orders_for_user_sync(user_id: str, n: int = 5) -> list[list]:
+    rows = _recent_orders_sync(1000)
+    out = [r for r in rows if len(r) > ORDER_HEADERS.index("user_id")
+           and str(r[ORDER_HEADERS.index("user_id")]).strip() == str(user_id).strip()]
+    return out[-n:]
+
+
+def _add_user_sync(u):
+    ws = _ws("Users", USER_HEADERS)
+    try:
+        if ws.find(str(u.id), in_column=1):
+            return
+    except gspread.exceptions.GSpreadException:
+        log.debug("user lookup failed, will append")
+    ws.append_row([u.id, getattr(u, "username", "") or "", getattr(u, "first_name", "") or "",
+                   datetime.now(UTC).isoformat(timespec="seconds")])
+
+
+def _all_user_ids_sync() -> list[int]:
+    vals = _ws("Users", USER_HEADERS).col_values(1)[1:]
+    return [int(v) for v in vals if str(v).strip().isdigit()]
+
+
+def _decrement_stock_sync(deltas: dict[str, int]) -> None:
+    ws = _ws("Products", PRODUCT_HEADERS)
+    for pid, delta in deltas.items():
+        cell = ws.find(pid, in_column=1)
+        if not cell:
+            raise ValueError(f"unknown product {pid}")
+        row = ws.row_values(cell.row)
+        col = {h: i for i, h in enumerate(PRODUCT_HEADERS)}
+        stock_raw = str(row[col["stock"]]).strip()
+        if not stock_raw.isdigit():
+            continue  # unlimited stock
+        current = int(stock_raw)
+        if current < delta:
+            raise ValueError(f"insufficient stock for {pid}")
+        ws.update_cell(cell.row, col["stock"] + 1, current - delta)
+
+
+class SlidingWindowRateLimiter:
+    def __init__(self, limit: int, window: int):
+        self.limit = limit
+        self.window = window
+        self.hits: dict[str, list[float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        q = [t for t in self.hits.setdefault(key, []) if now - t < self.window]
+        if len(q) >= self.limit:
+            return False
+        q.append(now)
+        self.hits[key] = q
+        return True
+
+
+rate_limiter = SlidingWindowRateLimiter(ORDER_RATE_LIMIT, ORDER_RATE_WINDOW)
+
+
+def is_admin(user_id) -> bool:
+    try:
+        return int(user_id) in ADMIN_IDS
+    except (TypeError, ValueError):
+        return False
+
+
+def _order_row_to_dict(row: list) -> dict:
+    d = {}
+    for i, h in enumerate(ORDER_HEADERS):
+        if i < len(row):
+            d[h] = row[i]
+    return d
+
+
+# --------------------------------------------------------------------------
+# FastAPI app
+# --------------------------------------------------------------------------
+from fastapi.responses import JSONResponse
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = None
+    if USE_POLLING:
+        await bot.delete_webhook(drop_pending_updates=True)
+        task = asyncio.create_task(dp.start_polling(bot))
+    elif PUBLIC_URL:
+        await bot.set_webhook(f"{PUBLIC_URL}/webhook", secret_token=WEBHOOK_SECRET,
+                              drop_pending_updates=True)
+        log.info("Webhook set: %s/webhook", PUBLIC_URL)
+    else:
+        log.warning("PUBLIC_URL not set: webhook not registered")
+    yield
+    if task is not None:
+        task.cancel()
+    await bot.session.close()
+
+
+app = FastAPI(title="Telegram Shop API", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def body_size_limit(request: Request, call_next):
+    if request.method == "POST":
+        cl = request.headers.get("content-length")
+        if cl is not None and int(cl) > MAX_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True}
+
+
+@app.get("/api/config")
+async def config():
+    return {"shop_name": SHOP_NAME, "currency": CURRENCY}
+
+
+@app.get("/api/products")
+async def products():
+    try:
+        return await get_products()
+    except Exception:
+        log.exception("products failed")
+        raise HTTPException(status_code=502, detail="Products unavailable: sheets error")
+
+
+@app.get("/api/my-orders")
+async def my_orders(request: Request, initData: str = ""):
+    user = validate_init_data(initData)
+    rows = await asyncio.to_thread(_orders_for_user_sync, str(user["id"]), 5)
+    return [_order_row_to_dict(r) for r in rows]
+
+
+@app.post("/api/orders")
+async def create_order(body: OrderIn):
+    user = validate_init_data(body.initData)
+    uid = str(user.get("id", ""))
+    if not rate_limiter.allow(uid):
+        raise HTTPException(status_code=429,
+                             detail="Too many orders from this account. Wait a minute.")
+    catalog = await get_products(force=True)
+    by_id = {p["id"]: p for p in catalog}
+    lines, total = [], 0.0
+    for it in body.items:
+        p = by_id.get(it.id)
+        if p is None:
+            raise HTTPException(status_code=400, detail=f"Unknown product: {it.id}")
+        if p["stock"] is not None and it.qty > p["stock"]:
+            raise HTTPException(status_code=409,
+                                 detail=f"Only {p['stock']} left in stock for {p['name']}")
+        sub = p["price"] * it.qty
+        total += sub
+        lines.append({"id": p["id"], "name": p["name"], "qty": it.qty,
+                      "price": p["price"], "sub": sub})
+
+    order_id = new_order_id()
+    c = body.customer
+    items_text = "; ".join(f"{l['name']} x{l['qty']}" for l in lines)
+    row = [order_id, datetime.now(UTC).isoformat(timespec="seconds"),
+           uid, user.get("username", "") or "", c.name, c.phone, c.address, c.note,
+           items_text, total, "new", "pending", ""]
+    async with _order_lock:
+        await asyncio.to_thread(_append_order_sync, row)
+        try:
+            deltas = {l["id"]: l["qty"] for l in lines}
+            await asyncio.to_thread(_decrement_stock_sync, deltas)
+        except Exception as exc:
+            await asyncio.to_thread(_delete_order_sync, order_id)
+            raise HTTPException(status_code=409, detail=f"Order could not be placed: {exc}")
+    invalidate_product_cache()
+    await _notify_order(user, order_id, lines, total, {"name": c.name, "phone": c.phone, "address": c.address})
+    return {"ok": True, "order_id": order_id, "total": total}
+
+
+# --------------------------------------------------------------------------
+# Bot UI strings (Afaan Oromoo default; Amharic and English parity)
+# --------------------------------------------------------------------------
+L = {
+    "om": {
+        "webapp": "\U0001F6CD Dukaana banuu",
+        "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
+        "start": "Baga nagaan dhufte, <b>{name}</b>! <b>{shop}</b> keessatti oomisha filadhuu fi ajajuu dandeessa.",
+        "help": "/start - Dukaana banuu\n/help - Gargaarsa\n/myorders - Ajajawwan koo",
+        "help_admin": "\n\n<b>Admin</b>\n/orders - Ajaja dhiyoo 5\n/addproduct - Oomisha dabali\n/products - Oomisha hunda\n/delproduct &lt;id&gt; - Oomisha haqi\n/setstock &lt;id&gt; &lt;lakk&gt; - Kuusaa jijjiiri\n/broadcast &lt;ergaa&gt; - Ergaa hundaaf\n/stats - Istaatiksii\n/refresh - Oomisha haaromsi",
+        "pay_shot": "Suuraa kaffaltii (screenshot) ergi.",
+        "pay_ok": "Kaffaltiin mirkanaa'eera. Galatoomaa!",
+        "pay_bad": "Kaffaltiin hin mirkanoofne. Maaloo suuqii qunnamaa.",
+        "status_confirmed": "\u2705 Ajajni kee mirkanaa'eera. Nu qopheessaa jirra.",
+        "status_shipped": "\U0001F69A Ajajni kee ergameera. Galatoomaa!",
+        "status_cancelled": "\u274C Ajajni kee haqameera. Gaaffii yoo qabaatte nu qunnamaa.",
+    },
+    "am": {
+        "webapp": "\U0001F6CD ሱቁን ክፈት",
+        "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
+        "start": "እንኳን ደህና መጡ <b>{name}</b>! በ <b>{shop}</b> ምርት ይምረጡ እና ይዘዙ።",
+        "help": "/start - ሱቁን ክፈት\n/help - እገዛ\n/myorders - ትዕዛዞቼ",
+        "help_admin": "\n\n<b>አስተዳዳሪ</b>\n/orders - የቅርብ 5 ትዕዛዞች\n/addproduct - ምርት ጨምር\n/products - ሁሉም ምርቶች\n/delproduct &lt;id&gt; - ምርት ሰርዝ\n/setstock &lt;id&gt; &lt;ቁጥር&gt; - ክምችት ቀይር\n/broadcast &lt;መልእክት&gt; - ለሁሉም ላክ\n/stats - ስታቲስቲክስ\n/refresh - ምርቶችን አድስ",
+        "pay_shot": "የክፍያ ስክሪንሾት ይላኩ።",
+        "pay_ok": "ክፍያው ተረጋግጧል። እናመሰግናለን!",
+        "pay_bad": "ክፍያው አልተረጋገጠም። እባክዎ ሱቁን ያነጋግሩ።",
+        "status_confirmed": "\u2705 ትዕዛዝዎ ተረጋግጧል። በመዘጋጀት ላይ ነው።",
+        "status_shipped": "\U0001F69A ትዕዛዝዎ ተልኳል። እናመሰግናለን!",
+        "status_cancelled": "\u274C ትዕዛዝዎ ተሰርዟል። ጥያቄ ካለዎት ያነጋግሩን።",
+    },
+    "en": {
+        "webapp": "\U0001F6CD Open shop",
+        "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
+        "start": "Welcome, <b>{name}</b>! Browse and order from <b>{shop}</b>.",
+        "help": "/start - Open shop\n/help - Help\n/myorders - My orders",
+        "help_admin": "\n\n<b>Admin</b>\n/orders - Last 5 orders\n/addproduct - Add a product\n/products - List products\n/delproduct &lt;id&gt; - Delete product\n/setstock &lt;id&gt; &lt;n&gt; - Set stock\n/broadcast &lt;msg&gt; - Message all users\n/stats - Statistics\n/refresh - Refresh products",
+        "pay_shot": "Send a screenshot of your payment.",
+        "pay_ok": "Payment confirmed. Thank you!",
+        "pay_bad": "Payment not confirmed. Please contact the shop.",
+        "status_confirmed": "\u2705 Your order is confirmed. We are preparing it.",
+        "status_shipped": "\U0001F69A Your order is on the way. Thank you!",
+        "status_cancelled": "\u274C Your order was cancelled. Contact us if you have questions.",
+    },
+}
+
+
+def tr(key: str) -> str:
+    return L[LOCALE].get(key, key)
+
+
+LOCALE = "om"
+
+
+class ProductForm(StatesGroup):
+    name = State()
+    category = State()
+    price = State()
+    photo = State()
+    description = State()
+    stock = State()
+
+
+def esc(s) -> str:
+    return html.escape(str(s), quote=True)
+
+
+async def bot_send(chat_id, text: str, reply_markup=None, parse_mode=ParseMode.HTML):
+    await bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode=parse_mode)
+
+
+def webapp_kb() -> InlineKeyboardMarkup | None:
+    if not WEBAPP_URL:
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text=tr("webapp"), web_app=WebAppInfo(url=WEBAPP_URL))]])
+
+
+def admin_kb(order_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=tr("ok") + " Mirkaneessi", callback_data=f"o:confirmed:{order_id}"),
+        InlineKeyboardButton(text=tr("ship") + " Ergameera", callback_data=f"o:shipped:{order_id}"),
+        InlineKeyboardButton(text=tr("bad") + " Haqi", callback_data=f"o:cancelled:{order_id}"),
+    ]])
+
+
+def product_kb(pid: str, active: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=tr("unhide") if not active else tr("toggle"),
+                             callback_data=f"p:toggle:{pid}"),
+        InlineKeyboardButton(text=tr("set_stock"), callback_data=f"p:stock:{pid}"),
+        InlineKeyboardButton(text=tr("del"), callback_data=f"p:del:{pid}"),
+    ]])
+
+
+def pay_kb(order_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=tr("pay_ok"), callback_data=f"pay:ok:{order_id}"),
+        InlineKeyboardButton(text=tr("pay_bad"), callback_data=f"pay:bad:{order_id}"),
+    ]])
+
+
+# --------------------------------------------------------------------------
+# Product admin helpers (blocking gspread -> thread)
+# --------------------------------------------------------------------------
+def _product_col_index(name: str) -> int:
+    return PRODUCT_HEADERS.index(name)
+
+
+def _add_product_sync(pid, name, category, price, image, description, stock, active=True):
+    ws = _ws("Products", PRODUCT_HEADERS)
+    ws.append_row([pid, name, category, price, image, description,
+                    stock if stock is not None else "", "TRUE" if active else "FALSE"],
+                   value_input_option="USER_ENTERED")
+
+
+def _set_product_stock_sync(pid, stock: int):
+    ws = _ws("Products", PRODUCT_HEADERS)
+    cell = ws.find(pid, in_column=1)
+    if not cell:
+        raise ValueError(f"unknown product {pid}")
+    col = {h: i for i, h in enumerate(PRODUCT_HEADERS)}
+    ws.update_cell(cell.row, col["stock"] + 1, stock)
+
+
+def _toggle_product_sync(pid: str) -> bool:
+    ws = _ws("Products", PRODUCT_HEADERS)
+    cell = ws.find(pid, in_column=1)
+    if not cell:
+        raise ValueError(f"unknown product {pid}")
+    row = ws.row_values(cell.row)
+    col = {h: i for i, h in enumerate(PRODUCT_HEADERS)}
+    new_active = not _truthy(row[col["active"]])
+    ws.update_cell(cell.row, col["active"] + 1, "TRUE" if new_active else "FALSE")
+    return new_active
+
+
+def _delete_product_sync(pid: str):
+    ws = _ws("Products", PRODUCT_HEADERS)
+    cell = ws.find(pid, in_column=1)
+    if not cell:
+        raise ValueError(f"unknown product {pid}")
+    ws.delete_rows(cell.row)
+
+
+# --------------------------------------------------------------------------
+# Telegram handlers
+# --------------------------------------------------------------------------
+STATUS_MSG = {
+    "confirmed": tr("status_confirmed"),
+    "shipped": tr("status_shipped"),
+    "cancelled": tr("status_cancelled"),
+}
+
+
+async def _notify_order(user: dict, order_id: str, lines: list[dict], total: float,
+                        customer: dict):
+    detail = "\n".join(
+        f"{esc(l['name'])} x{l['qty']} = {money(l['sub'])}" for l in lines)
+    uname = f"@{user['username']}" if user.get("username") else f"id {user['id']}"
+    admin_text = (f"<b>Ajaja haaraa #{esc(order_id)}</b>\n\n{detail}\n\n"
+                  f"<b>Waliigala: {money(total)}</b>\n\n"
+                  f"{esc(customer['name'])} ({esc(uname)})\n"
+                  f"{esc(customer['phone'])}\n{esc(customer['address'])}")
+    for admin in ADMIN_IDS:
+        try:
+            await bot_send(int(admin), admin_text, reply_markup=admin_kb(order_id))
+        except Exception:
+            log.warning("could not notify admin %s", admin)
+    # Customer confirmation + payment instructions
+    confirm = (f"Ajajni kee fudhatameera!\n<b>#{esc(order_id)}</b>\n\n{detail}\n\n"
+               f"<b>Waliigala: {money(total)}</b>")
+    parts = []
+    if TELEBIRR_ACCOUNT:
+        parts.append(f"Telebirr: <b>{esc(TELEBIRR_ACCOUNT)}</b>")
+    if CBE_BIRR_ACCOUNT:
+        parts.append(f"CBE Birr: <b>{esc(CBE_BIRR_ACCOUNT)}</b>")
+    if parts:
+        confirm += "\n\n" + "\n".join(parts) + "\n\n" + tr("pay_shot")
+    else:
+        confirm += "\n\nTidhaan siif bilbilla."
+    try:
+        await bot_send(int(user["id"]), confirm)
+    except Exception:
+        log.warning("could not send confirmation to customer")
+
+
+@router.message(CommandStart())
+async def cmd_start(m: Message):
+    try:
+        await asyncio.to_thread(_add_user_sync, m.from_user)
+    except Exception:
+        log.warning("could not save user")
+    text = tr("start").format(name=esc(m.from_user.first_name or ""), shop=esc(SHOP_NAME))
+    await m.answer(text, reply_markup=webapp_kb())
+
+
+@router.message(Command("help"))
+async def cmd_help(m: Message):
+    text = tr("help")
+    if is_admin(m.from_user.id):
+        text += tr("help_admin")
+    await m.answer(text)
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel(m: Message, state: FSMContext):
+    await state.clear()
+    await m.answer("Hiddu" if False else "Cancelled")
+
+
+def _admin_filter():
+    return F.from_user.id.in_(ADMIN_IDS)
+
+
+
+
+@router.message(Command("orders"), _admin_filter())
+async def cmd_orders(m: Message):
+    try:
+        rows = await asyncio.to_thread(_recent_orders_sync, 5)
+    except Exception:
+        log.exception("orders failed")
+        return await m.answer("Error loading orders.")
+    if not rows:
+        return await m.answer("No orders yet.")
+    for r in rows:
+        d = _order_row_to_dict(r)
+        await m.answer(
+            f"<b>#{esc(d.get('order_id',''))}</b> | {esc(d.get('status',''))} | pay:{esc(d.get('payment_status',''))}\n"
+            f"{esc(d.get('name',''))} {esc(d.get('phone',''))}\n"
+            f"{esc(d.get('items',''))}\n<b>{money(float(d.get('total',0) or 0))}</b>",
+            reply_markup=admin_kb(d.get('order_id','')),
+        )
+
+
+@router.message(Command("refresh"), _admin_filter())
+async def cmd_refresh(m: Message):
+    try:
+        data = await get_products(force=True)
+    except Exception:
+        log.exception("refresh failed")
+        return await m.answer("Refresh failed.")
+    await m.answer(f"Refreshed. {len(data)} products.")
+
+
+@router.message(Command("broadcast"), _admin_filter())
+async def cmd_broadcast(m: Message, command: CommandObject):
+    if not command.args:
+        return await m.answer("Usage: /broadcast <message>")
+    try:
+        ids = await asyncio.to_thread(_all_user_ids_sync)
+    except Exception:
+        log.exception("broadcast load users failed")
+        return await m.answer("Could not load users.")
+    ok = fail = 0
+    for uid in ids:
+        try:
+            await bot.send_message(uid, command.args, reply_markup=webapp_kb())
+            ok += 1
+        except Exception:
+            fail += 1
+        await asyncio.sleep(0.05)
+    await m.answer(f"Sent: {ok}. Failed: {fail}.")
+
+
+@router.message(Command("stats"), _admin_filter())
+async def cmd_stats(m: Message):
+    try:
+        rows = await asyncio.to_thread(_recent_orders_sync, 2000)
+    except Exception:
+        log.exception("stats failed")
+        return await m.answer("Stats unavailable.")
+    now = datetime.now(UTC)
+    today = now.strftime("%Y-%m-%d")
+    week_ago = now.timestamp() - 7 * 86400
+    today_n = today_rev = week_n = week_rev = 0.0
+    product_counts: dict[str, int] = {}
+    for r in rows:
+        d = _order_row_to_dict(r)
+        created = str(d.get("created_at", ""))
+        try:
+            total = float(d.get("total", 0) or 0)
+        except Exception:
+            total = 0.0
+        is_today = created.startswith(today)
+        is_week = False
+        try:
+            c = created.strip()
+            ts = datetime.fromisoformat(c.replace("Z", "+00:00") if c.endswith("Z") else c).timestamp()
+            is_week = ts >= week_ago
+        except Exception:
+            is_week = is_today
+        if is_today:
+            today_n += 1
+            today_rev += total
+        if is_week:
+            week_n += 1
+            week_rev += total
+            for part in str(d.get("items", "")).split(";"):
+                part = part.strip()
+                if not part or " x" not in part:
+                    continue
+                name, q = part.rsplit(" x", 1)
+                try:
+                    product_counts[name.strip()] = product_counts.get(name.strip(), 0) + int(q)
+                except Exception:
+                    product_counts[name.strip()] = product_counts.get(name.strip(), 0) + 1
+    top = sorted(product_counts.items(), key=lambda x: -x[1])[:5]
+    top_lines = "\n".join(f"- {esc(n)}: {c}" for n, c in top) or "-"
+    await m.answer(
+        f"<b>Stats</b>\nToday: {int(today_n)} orders / {money(today_rev)}\n"
+        f"Last 7 days: {int(week_n)} orders / {money(week_rev)}\n\n<b>Top 5 products (7 days)</b>\n{top_lines}"
+    )
+
+
+@router.message(Command("myorders"))
+async def cmd_myorders(m: Message):
+    try:
+        rows = await asyncio.to_thread(_orders_for_user_sync, str(m.from_user.id), 5)
+    except Exception:
+        log.exception("myorders failed")
+        return await m.answer("Could not load orders.")
+    if not rows:
+        return await m.answer("No orders yet. /start")
+    lines = []
+    for r in rows:
+        d = _order_row_to_dict(r)
+        lines.append(
+            f"<b>#{esc(d.get('order_id',''))}</b> - {esc(d.get('status',''))} - {money(float(d.get('total',0) or 0))}"
+        )
+    await m.answer("<b>Your last orders</b>\n" + "\n".join(lines))
+
+
+# --- Add product FSM (admin) ---
+@router.message(Command("addproduct"), _admin_filter())
+async def cmd_addproduct(m: Message, state: FSMContext):
+    await state.clear()
+    await state.set_state(ProductForm.name)
+    await m.answer("Product name?")
+
+
+@router.message(ProductForm.name, _admin_filter())
+async def addp_name(m: Message, state: FSMContext):
+    name = (m.text or "").strip()
+    if len(name) < 2:
+        return await m.answer("Enter a valid name.")
+    await state.update_data(name=name)
+    await state.set_state(ProductForm.category)
+    await m.answer("Category? (e.g. Nyaata, Uffata)")
+
+
+@router.message(ProductForm.category, _admin_filter())
+async def addp_category(m: Message, state: FSMContext):
+    cat = (m.text or "").strip() or "Kan biraa"
+    await state.update_data(category=cat)
+    await state.set_state(ProductForm.price)
+    await m.answer("Price? (numbers only)")
+
+
+@router.message(ProductForm.price, _admin_filter())
+async def addp_price(m: Message, state: FSMContext):
+    try:
+        price = float((m.text or "").replace(",", "").strip())
+        if price < 0 or price > 10**9:
+            raise ValueError
+    except Exception:
+        return await m.answer("Enter a valid price (number).")
+    await state.update_data(price=price)
+    await state.set_state(ProductForm.photo)
+    await m.answer("Send a product photo, or type a public image URL (or '-' to skip).")
+
+
+@router.message(ProductForm.photo, _admin_filter())
+async def addp_photo(m: Message, state: FSMContext):
+    image = ""
+    if m.photo:
+        image = m.photo[-1].file_id
+    else:
+        txt = (m.text or "").strip()
+        if txt and txt != "-":
+            image = txt
+    await state.update_data(image=image)
+    await state.set_state(ProductForm.description)
+    await m.answer("Description? (or '-' to skip)")
+
+
+@router.message(ProductForm.description, _admin_filter())
+async def addp_desc(m: Message, state: FSMContext):
+    desc = (m.text or "").strip()
+    if desc == "-":
+        desc = ""
+    await state.update_data(description=desc)
+    await state.set_state(ProductForm.stock)
+    await m.answer("Stock? (number, or '-' for unlimited)")
+
+
+@router.message(ProductForm.stock, _admin_filter())
+async def addp_stock(m: Message, state: FSMContext):
+    raw = (m.text or "").strip()
+    stock = None
+    if raw and raw != "-":
+        if not raw.isdigit():
+            return await m.answer("Enter a whole number for stock, or '-' for unlimited.")
+        stock = int(raw)
+    data = await state.get_data()
+    await state.clear()
+    pid = str(int(time.time()))
+    try:
+        await asyncio.to_thread(
+            _add_product_sync, pid, data["name"], data["category"], data["price"],
+            data.get("image", ""), data.get("description", ""), stock, True,
+        )
+        invalidate_product_cache()
+    except Exception:
+        log.exception("add product failed")
+        return await m.answer("Failed to save product.")
+    await m.answer(f"Product added. id={pid}")
+
+
+def _load_products_sync_all() -> list[dict]:
+    ws = _ws("Products", PRODUCT_HEADERS)
+    return ws.get_all_records()
+
+
+@router.message(Command("products"), _admin_filter())
+async def cmd_products(m: Message):
+    try:
+        rows = await asyncio.to_thread(_load_products_sync_all)
+    except Exception:
+        log.exception("list products failed")
+        return await m.answer("Could not load products.")
+    if not rows:
+        return await m.answer("No products.")
+    for p in rows[:30]:
+        active = _truthy(p.get("active", "TRUE"))
+        pid = str(p.get("id", ""))
+        txt = (
+            f"<b>{esc(p.get('name',''))}</b> ({esc(pid)})\n"
+            f"{money(float(p.get('price',0) or 0))} | stock: {esc(p.get('stock',''))} | "
+            f"{'active' if active else 'hidden'}"
+        )
+        await m.answer(txt, reply_markup=product_kb(pid, active))
+
+
+@router.message(Command("delproduct"), _admin_filter())
+async def cmd_delproduct(m: Message, command: CommandObject):
+    pid = (command.args or "").strip()
+    if not pid:
+        return await m.answer("Usage: /delproduct <id>")
+    try:
+        await asyncio.to_thread(_delete_product_sync, pid)
+        invalidate_product_cache()
+    except Exception:
+        log.exception("delproduct failed")
+        return await m.answer("Could not delete product.")
+    await m.answer(f"Deleted {esc(pid)}.")
+
+
+@router.message(Command("setstock"), _admin_filter())
+async def cmd_setstock(m: Message, command: CommandObject):
+    args = (command.args or "").split()
+    if len(args) != 2 or not args[1].isdigit():
+        return await m.answer("Usage: /setstock <product_id> <number>")
+    pid, stock = args[0], int(args[1])
+    try:
+        await asyncio.to_thread(_set_product_stock_sync, pid, stock)
+        invalidate_product_cache()
+    except Exception:
+        log.exception("setstock failed")
+        return await m.answer("Failed to update stock.")
+    await m.answer(f"Stock updated: {esc(pid)} = {stock}")
+
+
+# --- Callbacks ---
+@router.callback_query(F.data.startswith("o:"))
+async def cb_status(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Not allowed", show_alert=True)
+    _, status, order_id = c.data.split(":", 2)
+    if status not in STATUS_MSG:
+        return await c.answer("Bad status", show_alert=True)
+    try:
+        row = await asyncio.to_thread(_set_order_status_sync, order_id, status)
+    except Exception:
+        log.exception("status update failed")
+        return await c.answer("Failed", show_alert=True)
+    if not row:
+        return await c.answer("Order not found", show_alert=True)
+    d = _order_row_to_dict(row)
+    try:
+        await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n{STATUS_MSG[status]}")
+    except Exception:
+        log.warning("could not notify customer")
+    await c.answer(f"Status: {status}")
+    try:
+        await c.message.edit_text(f"{c.message.html_text}\n\n<i>-> {esc(status)}</i>", reply_markup=admin_kb(order_id))
+    except Exception:
+        pass
+
+
+@router.callback_query(F.data.startswith("pay:"))
+async def cb_pay(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Not allowed", show_alert=True)
+    _, action, order_id = c.data.split(":", 2)
+    status = "confirmed" if action == "ok" else "rejected"
+    try:
+        row = await asyncio.to_thread(_set_payment_status_sync, order_id, status)
+    except Exception:
+        log.exception("payment status failed")
+        return await c.answer("Failed", show_alert=True)
+    if not row:
+        return await c.answer("Order not found", show_alert=True)
+    d = _order_row_to_dict(row)
+    msg = "Payment confirmed. Thank you." if action == "ok" else "Payment was not confirmed. Please contact the shop."
+    try:
+        await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n{msg}")
+    except Exception:
+        log.warning("could not notify customer payment")
+    await c.answer(f"Payment: {status}")
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+
+
+@router.callback_query(F.data.startswith("p:"))
+async def cb_product(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Not allowed", show_alert=True)
+    parts = c.data.split(":", 2)
+    action = parts[1]
+    pid = parts[2] if len(parts) > 2 else ""
+    try:
+        if action == "toggle":
+            new_active = await asyncio.to_thread(_toggle_product_sync, pid)
+            invalidate_product_cache()
+            await c.answer("Active" if new_active else "Hidden")
+            try:
+                await c.message.edit_reply_markup(reply_markup=product_kb(pid, new_active))
+            except Exception:
+                pass
+        elif action == "del":
+            await asyncio.to_thread(_delete_product_sync, pid)
+            invalidate_product_cache()
+            await c.answer("Deleted")
+            try:
+                await c.message.edit_text(f"Deleted {esc(pid)}")
+            except Exception:
+                pass
+        elif action == "stock":
+            await c.answer()
+            await c.message.answer(f"Send: /setstock {esc(pid)} <number>")
+        else:
+            await c.answer("Unknown")
+    except Exception:
+        log.exception("product action failed")
+        await c.answer("Failed", show_alert=True)
+
+
+# --- Payment screenshot handler (any photo from a user) ---
+@router.message(F.photo)
+async def on_photo(m: Message):
+    if is_admin(m.from_user.id):
+        return
+    try:
+        rows = await asyncio.to_thread(_orders_for_user_sync, str(m.from_user.id), 1)
+    except Exception:
+        return
+    if not rows:
+        return
+    d = _order_row_to_dict(rows[-1])
+    if str(d.get("payment_status", "")).lower() not in ("pending", "", "none"):
+        return
+    order_id = d.get("order_id")
+    file_id = m.photo[-1].file_id
+    try:
+        await asyncio.to_thread(_set_order_photo_sync, order_id, file_id)
+        await asyncio.to_thread(_set_payment_status_sync, order_id, "proof_submitted")
+    except Exception:
+        log.exception("save payment photo failed")
+    caption = (
+        f"Payment proof for <b>#{esc(order_id)}</b>\n"
+        f"{esc(d.get('name',''))} {esc(d.get('phone',''))}\nTotal: {money(float(d.get('total',0) or 0))}"
+    )
+    for admin in ADMIN_IDS:
+        try:
+            await bot.send_photo(int(admin), file_id, caption=caption, reply_markup=pay_kb(order_id))
+        except Exception:
+            log.warning("could not forward proof to admin")
+    await m.answer("Screenshot received. We will confirm your payment soon.")
+
+
+# --------------------------------------------------------------------------
+# Webhook
+# --------------------------------------------------------------------------
+@app.post("/webhook")
+async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None = Header(default=None)):
+    if x_telegram_bot_api_secret_token != WEBHOOK_SECRET:
+        raise HTTPException(status_code=401, detail="bad secret")
+    body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="too large")
+    update = Update.model_validate(json.loads(body), context={"bot": bot})
+    await dp.feed_update(bot, update)
+    return {"ok": True}

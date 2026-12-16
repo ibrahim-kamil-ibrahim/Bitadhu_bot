@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+.env.local
+*.json.key
+service-account*.json
+node_modules/
+app.js
+*.bak

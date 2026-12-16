@@ -1,0 +1,182 @@
+import hashlib
+import hmac
+import json
+import os
+import time
+from urllib.parse import urlencode
+
+import pytest
+from fastapi.testclient import TestClient
+
+# Minimal env before importing app (token must look valid to aiogram)
+os.environ.setdefault("BOT_TOKEN", "123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd")
+os.environ.setdefault("SHEET_ID", "sheet")
+os.environ.setdefault("GOOGLE_CREDS_JSON", "{}")
+os.environ.setdefault("ADMIN_IDS", "111")
+os.environ.setdefault("WEBHOOK_SECRET", "test-secret")
+os.environ.setdefault("PUBLIC_URL", "")  # no webhook registration on startup
+
+import main  # noqa: E402
+
+
+def make_init_data(bot_token: str, user: dict, auth_date: int | None = None) -> str:
+    if auth_date is None:
+        auth_date = int(time.time())
+    payload = {"auth_date": str(auth_date), "query_id": "AAHdF6IQAAAAAN0XohDhrOrc", "user": json.dumps(user, separators=(",", ":"))}
+    check = "\n".join(f"{k}={payload[k]}" for k in sorted(payload))
+    secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    payload["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(payload)
+
+
+@pytest.fixture(autouse=True)
+def _isolate(monkeypatch):
+    # Fresh in-memory state per test
+    monkeypatch.setattr(main, "BOT_TOKEN", "123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd")
+    monkeypatch.setattr(main, "WEBHOOK_SECRET", "test-secret")
+    monkeypatch.setattr(main, "ADMIN_IDS", {111})
+    monkeypatch.setattr(main, "_product_cache", {"at": 0.0, "data": None})
+    main.rate_limiter.hits.clear()
+
+    async def fake_send(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(main.bot, "send_message", fake_send)
+    monkeypatch.setattr(main.bot, "send_photo", fake_send)
+    yield
+
+
+@pytest.fixture
+def client():
+    # TestClient runs lifespan; PUBLIC_URL empty means no webhook set
+    with TestClient(main.app) as c:
+        yield c
+
+
+def sample_products():
+    return [
+        {"id": "1", "name": "Buna", "category": "Nyaata", "price": 100.0, "image": "", "description": "", "stock": 5, "active": True},
+        {"id": "2", "name": "Damma", "category": "Nyaata", "price": 50.0, "image": "", "description": "", "stock": None, "active": True},
+    ]
+
+
+def test_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+
+def test_webhook_bad_secret(client):
+    r = client.post("/webhook", json={"update_id": 1}, headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"})
+    assert r.status_code == 401
+
+
+def test_webhook_good_secret(client, monkeypatch):
+    calls = {}
+
+    async def fake_feed(bot, update):
+        calls["ok"] = True
+
+    monkeypatch.setattr(main.dp, "feed_update", fake_feed)
+    # Minimal valid update shape
+    update = {"update_id": 1, "message": {"message_id": 1, "date": 1, "chat": {"id": 1, "type": "private"}, "text": "hi"}}
+    r = client.post("/webhook", json=update, headers={"X-Telegram-Bot-Api-Secret-Token": "test-secret"})
+    assert r.status_code == 200
+    assert calls.get("ok") is True
+
+
+def test_initdata_valid(client, monkeypatch):
+    products = sample_products()
+    async def fake_get_products(force=False):
+        return products
+    monkeypatch.setattr(main, "get_products", fake_get_products)
+
+    recorded = {}
+    async def fake_to_thread(fn, *args, **kwargs):
+        name = getattr(fn, "__name__", "")
+        if name == "_append_order_sync":
+            recorded["row"] = args[0]
+            return None
+        if name == "_decrement_stock_sync":
+            recorded["deltas"] = args[0]
+            return None
+        return None
+    monkeypatch.setattr(main.asyncio, "to_thread", fake_to_thread)
+
+    init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 42, "username": "u"})
+    body = {"initData": init, "customer": {"name": "Abebe", "phone": "0911223344", "address": "Addis"}, "items": [{"id": "1", "qty": 2}]}
+    r = client.post("/api/orders", json=body)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["ok"] is True
+    assert data["total"] == 200.0
+    # price comes from server catalog (100 * 2)
+    assert recorded["row"][9] == 200.0
+    assert recorded["deltas"] == {"1": 2}
+
+
+def test_initdata_tampered(client, monkeypatch):
+    async def fake_get_products(force=False):
+        return sample_products()
+    monkeypatch.setattr(main, "get_products", fake_get_products)
+    init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 42})
+    # tamper: change a character in the hash so signature no longer matches
+    bad = init[:-1] + ("a" if init[-1] != "a" else "b")
+    body = {"initData": bad, "customer": {"name": "Abebe", "phone": "0911223344", "address": "Addis"}, "items": [{"id": "1", "qty": 1}]}
+    r = client.post("/api/orders", json=body)
+    assert r.status_code == 401
+
+
+def test_initdata_expired(client, monkeypatch):
+    async def fake_get_products(force=False):
+        return sample_products()
+    monkeypatch.setattr(main, "get_products", fake_get_products)
+    init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 42}, auth_date=int(time.time()) - 90000)
+    body = {"initData": init, "customer": {"name": "Abebe", "phone": "0911223344", "address": "Addis"}, "items": [{"id": "1", "qty": 1}]}
+    r = client.post("/api/orders", json=body)
+    assert r.status_code == 401
+
+
+def test_price_tampering_ignored(client, monkeypatch):
+    # client tries to send price; server must ignore and use sheet price
+    products = sample_products()
+    async def fake_get_products(force=False):
+        return products
+    monkeypatch.setattr(main, "get_products", fake_get_products)
+    recorded = {}
+    async def fake_to_thread(fn, *args, **kwargs):
+        name = getattr(fn, "__name__", "")
+        if name == "_append_order_sync":
+            recorded["row"] = args[0]
+        return None
+    monkeypatch.setattr(main.asyncio, "to_thread", fake_to_thread)
+
+    init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 42})
+    body = {"initData": init, "customer": {"name": "Abebe", "phone": "0911223344", "address": "Addis"},
+            "items": [{"id": "1", "qty": 1, "price": 1}]}  # bogus price
+    r = client.post("/api/orders", json=body)
+    assert r.status_code == 200
+    assert r.json()["total"] == 100.0
+    assert recorded["row"][9] == 100.0
+
+
+def test_stock_limit(client, monkeypatch):
+    async def fake_get_products(force=False):
+        return sample_products()  # product 1 stock=5
+    monkeypatch.setattr(main, "get_products", fake_get_products)
+    init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 42})
+    body = {"initData": init, "customer": {"name": "Abebe", "phone": "0911223344", "address": "Addis"},
+            "items": [{"id": "1", "qty": 6}]}
+    r = client.post("/api/orders", json=body)
+    assert r.status_code == 409
+
+
+def test_unknown_product(client, monkeypatch):
+    async def fake_get_products(force=False):
+        return sample_products()
+    monkeypatch.setattr(main, "get_products", fake_get_products)
+    init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 42})
+    body = {"initData": init, "customer": {"name": "Abebe", "phone": "0911223344", "address": "Addis"},
+            "items": [{"id": "999", "qty": 1}]}
+    r = client.post("/api/orders", json=body)
+    assert r.status_code == 400

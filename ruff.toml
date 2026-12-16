@@ -1,0 +1,5 @@
+[lint]
+# BLE001/S110: this service intentionally catches broad exceptions at
+# network/Telegram/Sheets boundaries to keep the bot alive and to
+# return safe errors; critical paths log the exception.
+ignore = ["BLE001", "S110"]
