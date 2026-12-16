@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="om">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Dukaana</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:#EEF2F0; --surface:#FFFFFF; --ink:#12201B; --muted:#5F6F68; --line:#DCE4E0;
+  --accent:#0F6B4F; --on-accent:#FFFFFF; --tag:#F2B01E; --on-tag:#2A1D00; --danger:#B3261E;
+  --r-card:18px; --r-ctl:12px;
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+:root[data-theme="dark"]{
+  --bg:#0F1714; --surface:#18231F; --ink:#E8EFEA; --muted:#93A59C; --line:#27362F;
+  --accent:#4CC59A; --on-accent:#05221A; --tag:#F2B01E; --on-tag:#2A1D00; --danger:#F2B8B5;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:16px;line-height:1.4}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{max-width:640px;margin:0 auto;padding:0 14px calc(96px + var(--safe-b))}
+
+/* header */
+.top{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 0 10px}
+.top-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand{font-size:26px;font-weight:800;letter-spacing:-.02em;margin:0}
+.lang{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:600}
+.search{width:100%;margin-top:10px;padding:12px 14px;border-radius:var(--r-ctl);border:1px solid var(--line);background:var(--surface)}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:10px -14px 0;padding:0 14px 4px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-weight:600;font-size:14px}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+
+/* grid */
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:8px}
+.card{background:var(--surface);border-radius:var(--r-card);overflow:hidden;text-align:left;display:flex;flex-direction:column;border:1px solid var(--line)}
+.ph{position:relative;aspect-ratio:1/1;background:var(--line) center/cover no-repeat}
+.ph.empty{display:grid;place-items:center;font-size:40px}
+.price{position:absolute;left:0;bottom:12px;background:var(--tag);color:var(--on-tag);font-weight:800;padding:5px 12px 5px 10px;border-radius:0 999px 999px 0;font-size:15px}
+.sold{position:absolute;inset:0;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;font-weight:700}
+.card-b{padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px;flex:1}
+.card-b h3{margin:0;font-size:15px;font-weight:600;line-height:1.25}
+.add{margin-top:auto;background:var(--accent);color:var(--on-accent);border-radius:var(--r-ctl);padding:9px;font-weight:700}
+.add:disabled{opacity:.4}
+.qty{display:flex;align-items:center;justify-content:space-between;background:var(--bg);border-radius:var(--r-ctl);margin-top:auto}
+.qty button{width:42px;height:38px;font-size:20px;font-weight:700;color:var(--accent)}
+.qty span{font-weight:700;min-width:24px;text-align:center}
+.state{padding:48px 12px;text-align:center;color:var(--muted)}
+.skel{height:230px;border-radius:var(--r-card);background:linear-gradient(90deg,var(--line),var(--surface),var(--line));background-size:200% 100%;animation:sk 1.2s infinite linear}
+@keyframes sk{to{background-position:-200% 0}}
+
+/* sheets */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:none}
+.scrim.on{display:block}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;max-width:640px;margin:0 auto;background:var(--surface);
+  border-radius:24px 24px 0 0;max-height:88vh;overflow:auto;padding:18px 16px calc(20px + var(--safe-b));
+  transform:translateY(105%);transition:transform .25s ease}
+.sheet.on{transform:none}
+.sheet h2{margin:0 0 12px;font-size:22px;font-weight:800}
+.sheet .big{aspect-ratio:4/3;border-radius:var(--r-card);margin-bottom:12px;position:relative;overflow:hidden}
+.line{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.line .t{flex:1;min-width:0}
+.line .t b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line .t small{color:var(--muted)}
+.line .qty{width:118px;margin:0}
+.total{display:flex;justify-content:space-between;font-size:20px;font-weight:800;padding:14px 0}
+.primary{width:100%;background:var(--accent);color:var(--on-accent);border-radius:var(--r-ctl);padding:14px;font-weight:800;font-size:16px}
+.primary:disabled{opacity:.5}
+.ghost{width:100%;margin-top:8px;padding:12px;color:var(--muted);font-weight:600}
+label{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}
+.field{width:100%;padding:12px 14px;border-radius:var(--r-ctl);border:1px solid var(--line);background:var(--bg)}
+.field.bad{border-color:var(--danger)}
+.err{color:var(--danger);font-size:13px;min-height:18px;margin-top:4px}
+.ok{text-align:center;padding:24px 0}
+.ok .mark{width:72px;height:72px;margin:0 auto 14px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:36px}
+
+/* own bottom bar (browser only; inside Telegram the native MainButton is used) */
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:10;padding:10px 14px calc(10px + var(--safe-b));background:linear-gradient(transparent,var(--bg) 35%);display:none}
+.bar.on{display:block}
+.bar .primary{max-width:612px;margin:0 auto;display:flex;justify-content:space-between}
+.toast{position:fixed;left:50%;bottom:calc(90px + var(--safe-b));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;z-index:30;display:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="top-row">
+      <h1 class="brand" id="brand"></h1>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="lang" id="historyBtn" aria-label="Orders"></button>
+        <button class="lang" id="lang" aria-label="Language"></button>
+      </div>
+    </div>
+    <input class="search" id="q" type="search" autocomplete="off">
+    <div class="chips" id="chips" role="group"></div>
+    <div style="margin-top:8px;display:flex;justify-content:flex-end">
+      <select class="lang" id="sortSel" aria-label="Sort" style="padding:6px 10px"></select>
+    </div>
+  </header>
+  <main id="list"></main>
+</div>
+
+<div class="bar" id="bar"><button class="primary" id="barBtn"></button></div>
+<div class="scrim" id="scrim"></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true"></section>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+/* ============ CONFIG: edit these ============ */
+const CONFIG = {
+  API_URL: "https://YOUR-SERVICE.onrender.com", // Render backend URL (no trailing slash)
+  SHOP_NAME: "Dukaana Koo",
+  CURRENCY: "ETB",
+};
+/* ============================================ */
+
+const tg = window.Telegram && Telegram.WebApp;
+const inTG = !!(tg && tg.initData);
+const DEMO = CONFIG.API_URL.includes("YOUR-SERVICE");
+
+const I18N = {
+  om:{search:"Oomisha barbaadi",all:"Hunda",add:"Kaartiitti ida'i",cart:"Kaartii",order:"Ajaja kenni",view:"Kaartii ilaali",
+    total:"Waliigala",empty:"Oomishni hin argamne.",cartEmpty:"Kaartiin kee duwwaa dha. Oomisha filadhu.",
+    sold:"Dhumeera",details:"Odeeffannoo ajaja",name:"Maqaa",phone:"Bilbila",address:"Teessoo / Naannoo",
+    note:"Yaada dabalataa (dirqama miti)",send:"Ajaja ergi",back:"Duubatti",sending:"Ergamaa jira...",
+    done:"Ajajni kee fudhatameera",doneSub:"Lakkoofsa ajajaa",close:"Cufi",
+    errName:"Maqaa guutuu galchi",errPhone:"Lakkoofsa bilbilaa sirrii galchi",errAddr:"Teessoo galchi",
+    errLoad:"Oomisha fiduu hin dandeenye. Irra deebi'i yaali.",retry:"Irra deebi'i",
+    errSend:"Ajaja erguu hin dandeenye. Irra deebi'i yaali.",added:"Kaartiitti ida'ameera",left:"hafe",
+    sort:"Tartiiba",sortNew:"Haaraa",sortLow:"Gatii gadi",sortHigh:"Gatii ol",
+    history:"Ajajawwan koo",noOrders:"Ajajni hin jiru.",waking:"Sarvariin ka'aa jira... yeroo muraasa eegaa.",
+    payHint:"Erga ajajtee booda, suuraa kaffaltii botitti ergi."},
+  am:{search:"ምርት ፈልግ",all:"ሁሉም",add:"ወደ ጋሪ ጨምር",cart:"ጋሪ",order:"ትዕዛዝ ስጥ",view:"ጋሪ ይመልከቱ",
+    total:"ጠቅላላ",empty:"ምንም ምርት አልተገኘም።",cartEmpty:"ጋሪዎ ባዶ ነው። መጀመሪያ ምርት ይምረጡ።",
+    sold:"አልቋል",details:"የትዕዛዝ መረጃ",name:"ስም",phone:"ስልክ",address:"አድራሻ",
+    note:"ተጨማሪ ማስታወሻ (አማራጭ)",send:"ትዕዛዝ ላክ",back:"ተመለስ",sending:"በመላክ ላይ...",
+    done:"ትዕዛዝዎ ተቀብሏል",doneSub:"የትዕዛዝ ቁጥር",close:"ዝጋ",
+    errName:"ሙሉ ስም ያስገቡ",errPhone:"ትክክለኛ ስልክ ቁጥር ያስገቡ",errAddr:"አድራሻ ያስገቡ",
+    errLoad:"ምርቶችን መጫን አልተቻለም። እንደገና ይሞክሩ።",retry:"እንደገና ይሞክሩ",
+    errSend:"ትዕዛዝ መላክ አልተቻለም። እንደገና ይሞክሩ።",added:"ወደ ጋሪ ታክሏል",left:"ቀርቷል",
+    sort:"ደርድር",sortNew:"አዲስ",sortLow:"ዝቅተኛ ዋጋ",sortHigh:"ከፍተኛ ዋጋ",
+    history:"ትዕዛዞቼ",noOrders:"ምንም ትዕዛዝ የለም።",waking:"አገልጋዩ እየነቃ ነው... ትንሽ ይጠብቁ።",
+    payHint:"ከትዕዛዝ በኋላ የክፍያ ስክሪንሾቱን በቦት ይላኩ።"},
+  en:{search:"Search products",all:"All",add:"Add to cart",cart:"Cart",order:"Place order",view:"View cart",
+    total:"Total",empty:"No products found.",cartEmpty:"Your cart is empty. Pick something first.",
+    sold:"Sold out",details:"Order details",name:"Name",phone:"Phone",address:"Address",
+    note:"Extra note (optional)",send:"Send order",back:"Back",sending:"Sending...",
+    done:"Order received",doneSub:"Order number",close:"Close",
+    errName:"Enter your full name",errPhone:"Enter a valid phone number",errAddr:"Enter your address",
+    errLoad:"Couldn't load products. Try again.",retry:"Retry",
+    errSend:"Couldn't send the order. Try again.",added:"Added to cart",left:"left",
+    sort:"Sort",sortNew:"Newest",sortLow:"Price low",sortHigh:"Price high",
+    history:"My orders",noOrders:"No orders yet.",waking:"Server is waking up... please wait a moment.",
+    payHint:"After ordering, send your payment screenshot in the bot."}
+};
+
+const DEMO_PRODUCTS = [
+  {id:"1",name:"Buna Ethiopia (1kg)",category:"Nyaata",price:850,image:"",description:"Buna Harar sirriitti kolfame.",stock:20},
+  {id:"2",name:"Damma qulqulluu (500g)",category:"Nyaata",price:600,image:"",description:"Damma uumamaa.",stock:8},
+  {id:"3",name:"Kophee gogaa",category:"Uffata",price:2400,image:"",description:"Kophee gogaa dhugaa.",stock:5},
+  {id:"4",name:"Shamma aadaa",category:"Uffata",price:1800,image:"",description:"Shamma aadaa harkaan hojjetame.",stock:null},
+  {id:"5",name:"Qabduu bilbilaa",category:"Elektirooniksii",price:350,image:"",description:"Qabduu bilbilaa fi bakkee.",stock:0},
+];
+
+/* ---------- state ---------- */
+const S = {
+  lang: load("lang") || guessLang(), products: [], cat: "ALL", q: "", sort: "new",
+  cart: load("cart", true) || {}, loading: true, error: false, sheet: null, busy: false,
+  waking: false,
+};
+function load(k,json){try{const v=localStorage.getItem("shop_"+k);return json&&v?JSON.parse(v):v}catch(e){return null}}
+function save(k,v){try{localStorage.setItem("shop_"+k,typeof v==="string"?v:JSON.stringify(v))}catch(e){}}
+function guessLang(){const c=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.language_code)||"";return c==="am"?"am":c==="en"?"en":"om"}
+const t = k => (I18N[S.lang]||I18N.om)[k] || k;
+const $ = id => document.getElementById(id);
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = n => Number(n).toLocaleString("en-US",{maximumFractionDigits:2})+" "+CONFIG.CURRENCY;
+const byId = id => S.products.find(p=>p.id===id);
+const cartLines = () => Object.entries(S.cart).map(([id,q])=>({p:byId(id),qty:q})).filter(l=>l.p);
+const cartCount = () => cartLines().reduce((a,l)=>a+l.qty,0);
+const cartTotal = () => cartLines().reduce((a,l)=>a+l.qty*l.p.price,0);
+const maxQty = p => p.stock==null?50:Math.min(50,p.stock);
+
+/* ---------- theme ---------- */
+function applyTheme(){
+  const dark = tg ? tg.colorScheme==="dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark?"dark":"light";
+  if(tg){try{tg.setHeaderColor(dark?"#0F1714":"#EEF2F0");tg.setBackgroundColor(dark?"#0F1714":"#EEF2F0")}catch(e){}}
+}
+
+/* ---------- cart ops ---------- */
+function setQty(id,q){
+  const p=byId(id); if(!p) return;
+  q=Math.max(0,Math.min(maxQty(p),q));
+  if(q===0) delete S.cart[id]; else S.cart[id]=q;
+  save("cart",S.cart); haptic("light"); renderList(); renderBar(); if(S.sheet==="cart") renderCart();
+}
+function haptic(kind){try{tg&&tg.HapticFeedback.impactOccurred(kind)}catch(e){}}
+function toast(msg){const el=$("toast");el.textContent=msg;el.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>el.style.display="none",1600)}
+
+/* ---------- shop view ---------- */
+function renderChrome(){
+  $("brand").textContent = CONFIG.SHOP_NAME;
+  $("lang").textContent = S.lang.toUpperCase();
+  $("historyBtn").textContent = t("history");
+  $("q").placeholder = t("search");
+  const cats = ["ALL",...new Set(S.products.map(p=>p.category))];
+  $("chips").innerHTML = cats.map(c=>`<button class="chip" data-cat="${esc(c)}" aria-pressed="${S.cat===c}">${c==="ALL"?esc(t("all")):esc(c)}</button>`).join("");
+  const opts=[["new",t("sortNew")],["low",t("sortLow")],["high",t("sortHigh")]];
+  $("sortSel").innerHTML = opts.map(([v,l])=>`<option value="${v}" ${S.sort===v?"selected":""}>${esc(t("sort"))}: ${esc(l)}</option>`).join("");
+  document.documentElement.lang = S.lang==="am"?"am":S.lang==="en"?"en":"om";
+}
+function renderList(){
+  const el=$("list");
+  if(S.loading){
+    const msg=S.waking?`<p style="text-align:center;color:var(--muted);margin:0 0 12px">${esc(t("waking"))}</p>`:"";
+    el.innerHTML=msg+`<div class="grid">${'<div class="skel"></div>'.repeat(6)}</div>`;return}
+  if(S.error){el.innerHTML=`<div class="state"><p>${esc(t("errLoad"))}</p><button class="add" style="padding:10px 20px" id="retry">${esc(t("retry"))}</button></div>`;return}
+  const q=S.q.trim().toLowerCase();
+  let list=S.products.filter(p=>(S.cat==="ALL"||p.category===S.cat)&&(!q||(p.name+" "+p.description).toLowerCase().includes(q)));
+  if(S.sort==="low") list=list.slice().sort((a,b)=>a.price-b.price);
+  else if(S.sort==="high") list=list.slice().sort((a,b)=>b.price-a.price);
+  list=list.slice().sort((a,b)=>(a.stock===0?1:0)-(b.stock===0?1:0));
+  if(!list.length){el.innerHTML=`<div class="state">${esc(t("empty"))}</div>`;return}
+  el.innerHTML=`<div class="grid">${list.map(card).join("")}</div>`;
+}
+function card(p){
+  const out=p.stock===0, n=S.cart[p.id]||0;
+  const imgUrl = (p.image||"").split(",")[0].trim();
+  const img=imgUrl?`style="background-image:url('${esc(imgUrl)}')" data-bg="${esc(imgUrl)}"`:"";
+  const ctl=out?`<button class="add" disabled>${esc(t("sold"))}</button>`
+    : n? `<div class="qty"><button data-dec="${esc(p.id)}" aria-label="-">-</button><span>${n}</span><button data-inc="${esc(p.id)}" aria-label="+">+</button></div>`
+        : `<button class="add" data-inc="${esc(p.id)}">${esc(t("add"))}</button>`;
+  return `<article class="card"><div class="ph ${imgUrl?"":"empty"}" ${img} data-open="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.name)}">${imgUrl?"":"🛍"}
+    <span class="price">${esc(money(p.price))}</span>${out?`<div class="sold">${esc(t("sold"))}</div>`:""}</div>
+    <div class="card-b"><h3>${esc(p.name)}</h3>${ctl}</div></article>`;
+}
+
+/* ---------- sheets ---------- */
+function openSheet(name,html){S.sheet=name;$("sheet").innerHTML=html;$("sheet").classList.add("on");$("scrim").classList.add("on");renderBar()}
+function closeSheet(){S.sheet=null;$("sheet").classList.remove("on");$("scrim").classList.remove("on");renderBar()}
+
+function openProduct(id){
+  const p=byId(id); if(!p) return;
+  const imgs=(p.image||"").split(",").map(s=>s.trim()).filter(Boolean);
+  const low=p.stock!=null&&p.stock>0&&p.stock<=5?`<p style="color:var(--muted)">${p.stock} ${esc(t("left"))}</p>`:"";
+  const mainImg=imgs[0]||"";
+  const thumbs=imgs.length>1?`<div style="display:flex;gap:8px;margin:8px 0;overflow-x:auto">${imgs.map((u,i)=>`<button data-gimg="${esc(u)}" style="width:56px;height:56px;border-radius:10px;border:2px solid ${i===0?"var(--accent)":"var(--line)"};background:url('${esc(u)}') center/cover no-repeat;flex:none" aria-label="image ${i+1}"></button>`).join("")}</div>`:"";
+  openSheet("product",`<div class="big ph ${mainImg?"":"empty"}" id="gMain" ${mainImg?`style="background-image:url('${esc(mainImg)}')"`:""}>${mainImg?"":"🛍"}<span class="price">${esc(money(p.price))}</span></div>
+    ${thumbs}
+    <h2>${esc(p.name)}</h2><p style="color:var(--muted);margin:0 0 8px">${esc(p.description)}</p>${low}
+    <p style="color:var(--muted);font-size:13px;margin:0 0 10px">${esc(t("payHint"))}</p>
+    <button class="primary" data-inc="${esc(p.id)}" data-close ${p.stock===0?"disabled":""}>${esc(p.stock===0?t("sold"):t("add"))}</button>`);
+}
+function renderCart(){
+  const lines=cartLines();
+  if(!lines.length){openSheet("cart",`<h2>${esc(t("cart"))}</h2><div class="state">${esc(t("cartEmpty"))}</div><button class="ghost" data-close>${esc(t("close"))}</button>`);return}
+  openSheet("cart",`<h2>${esc(t("cart"))}</h2>
+    ${lines.map(l=>`<div class="line"><div class="t"><b>${esc(l.p.name)}</b><small>${esc(money(l.p.price))}</small></div>
+      <div class="qty"><button data-dec="${esc(l.p.id)}" aria-label="−">−</button><span>${l.qty}</span><button data-inc="${esc(l.p.id)}" aria-label="+">+</button></div></div>`).join("")}
+    <div class="total"><span>${esc(t("total"))}</span><span>${esc(money(cartTotal()))}</span></div>
+    <button class="primary" id="toCheckout">${esc(t("order"))}</button>`);
+}
+function renderCheckout(){
+  const u=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user)||{};
+  const saved=load("customer",true)||{};
+  openSheet("checkout",`<h2>${esc(t("details"))}</h2>
+    <label for="cName">${esc(t("name"))}</label><input class="field" id="cName" autocomplete="name" value="${esc(saved.name||[u.first_name,u.last_name].filter(Boolean).join(" "))}">
+    <div class="err" id="eName"></div>
+    <label for="cPhone">${esc(t("phone"))}</label><input class="field" id="cPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="09…" value="${esc(saved.phone||"")}">
+    <div class="err" id="ePhone"></div>
+    <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" value="${esc(saved.address||"")}">
+    <div class="err" id="eAddr"></div>
+    <label for="cNote">${esc(t("note"))}</label><textarea class="field" id="cNote" rows="2"></textarea>
+    <div class="total"><span>${esc(t("total"))}</span><span>${esc(money(cartTotal()))}</span></div>
+    <div class="err" id="eSend"></div>
+    <button class="primary" id="submit">${esc(t("send"))}</button>
+    <button class="ghost" id="backCart">${esc(t("back"))}</button>`);
+}
+function renderDone(id){
+  openSheet("done",`<div class="ok"><div class="mark">✓</div><h2>${esc(t("done"))}</h2>
+    <p style="color:var(--muted)">${esc(t("doneSub"))}: <b>#${esc(id)}</b></p>
+    <p style="color:var(--muted);font-size:14px;margin-top:8px">${esc(t("payHint"))}</p></div>
+    <button class="primary" id="finish">${esc(t("close"))}</button>`);
+}
+
+async function openHistory(){
+  openSheet("history",`<h2>${esc(t("history"))}</h2><div class="state">...</div>`);
+  if(DEMO){ $("sheet").innerHTML=`<h2>${esc(t("history"))}</h2><div class="state">${esc(t("noOrders"))}</div><button class="ghost" data-close>${esc(t("close"))}</button>`; return; }
+  try{
+    const initData = tg ? tg.initData : "";
+    const r = await fetch(CONFIG.API_URL + "/api/my-orders?initData=" + encodeURIComponent(initData));
+    const data = await r.json().catch(()=>[]);
+    if(!r.ok) throw 0;
+    if(!Array.isArray(data) || !data.length){
+      $("sheet").innerHTML=`<h2>${esc(t("history"))}</h2><div class="state">${esc(t("noOrders"))}</div><button class="ghost" data-close>${esc(t("close"))}</button>`; return;
+    }
+    const rows = data.map(o=>`<div class="line"><div class="t"><b>#${esc(o.order_id||"")}</b><small>${esc(o.status||"")} · ${esc(o.payment_status||"")}</small></div><div style="font-weight:700">${esc(money(o.total||0))}</div></div>`).join("");
+    $("sheet").innerHTML=`<h2>${esc(t("history"))}</h2>${rows}<button class="ghost" data-close>${esc(t("close"))}</button>`;
+  }catch(e){
+    $("sheet").innerHTML=`<h2>${esc(t("history"))}</h2><div class="state">${esc(t("errLoad"))}</div><button class="ghost" data-close>${esc(t("close"))}</button>`;
+  }
+}
+
+/* ---------- checkout ---------- */
+const phoneOk = v => { const d=v.replace(/[\s\-()]/g,""); return /^(\+?251|0)?[79]\d{8}$/.test(d); };
+async function submitOrder(){
+  if(S.busy) return;
+  const v={name:$("cName").value.trim(),phone:$("cPhone").value.trim(),address:$("cAddr").value.trim(),note:$("cNote").value.trim()};
+  const errs={eName:v.name.length<2?t("errName"):"",ePhone:phoneOk(v.phone)?"":t("errPhone"),eAddr:v.address.length<3?t("errAddr"):""};
+  Object.entries(errs).forEach(([k,m])=>$(k).textContent=m);
+  if(Object.values(errs).some(Boolean)) return;
+  S.busy=true; $("submit").disabled=true; $("submit").textContent=t("sending"); $("eSend").textContent="";
+  try{
+    if(DEMO){await new Promise(r=>setTimeout(r,700)); finishOrder("DEMO-0001",v);return}
+    const res=await fetch(CONFIG.API_URL+"/api/orders",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({initData:tg?tg.initData:"",customer:v,items:cartLines().map(l=>({id:l.p.id,qty:l.qty}))})});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(typeof data.detail==="string"?data.detail:t("errSend"));
+    finishOrder(data.order_id,v);
+  }catch(e){
+    $("eSend").textContent=e.message||t("errSend");
+    $("submit").disabled=false; $("submit").textContent=t("send");
+    try{tg&&tg.HapticFeedback.notificationOccurred("error")}catch(_){}
+  }finally{S.busy=false}
+}
+function finishOrder(id,customer){
+  save("customer",{name:customer.name,phone:customer.phone,address:customer.address});
+  S.cart={}; save("cart",S.cart); renderList(); renderDone(id);
+  try{tg&&tg.HapticFeedback.notificationOccurred("success")}catch(_){}
+}
+
+/* ---------- bottom bar / Telegram native buttons ---------- */
+function renderBar(){
+  const n=cartCount(), show=n>0&&!S.sheet, label=`${t("view")} · ${money(cartTotal())}`;
+  if(inTG){
+    const mb=tg.MainButton;
+    if(S.sheet==="cart"||S.sheet==="checkout"||S.sheet==="done"||S.sheet==="product"){mb.hide()}
+    else if(show){mb.setText(label);mb.show()} else mb.hide();
+    if(S.sheet) tg.BackButton.show(); else tg.BackButton.hide();
+  }else{
+    $("bar").classList.toggle("on",show);
+    $("barBtn").innerHTML=`<span>${esc(t("view"))} (${n})</span><span>${esc(money(cartTotal()))}</span>`;
+  }
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click",e=>{
+  const g=e.target.closest("[data-gimg]");
+  if(g){const m=$("gMain"); if(m){m.style.backgroundImage=`url('${g.dataset.gimg}')`; m.classList.remove("empty"); const price=m.querySelector(".price"); m.innerHTML=""; if(price) m.appendChild(price); }
+    document.querySelectorAll("[data-gimg]").forEach(b=>b.style.borderColor="var(--line)"); g.style.borderColor="var(--accent)"; return;}
+  const el=e.target.closest("[data-inc],[data-dec],[data-open],[data-cat],[data-close],#lang,#retry,#barBtn,#toCheckout,#submit,#backCart,#finish,#historyBtn");
+  if(!el) return;
+  if(el.dataset.inc){setQty(el.dataset.inc,(S.cart[el.dataset.inc]||0)+1); if(el.hasAttribute("data-close")){closeSheet();toast(t("added"))} return}
+  if(el.dataset.dec){setQty(el.dataset.dec,(S.cart[el.dataset.dec]||0)-1);return}
+  if(el.dataset.open){openProduct(el.dataset.open);return}
+  if(el.dataset.cat){S.cat=el.dataset.cat;renderChrome();renderList();return}
+  if(el.hasAttribute("data-close")){closeSheet();return}
+  switch(el.id){
+    case "lang":S.lang=({om:"am",am:"en",en:"om"})[S.lang];save("lang",S.lang);renderChrome();renderList();renderBar();break;
+    case "retry":boot();break;
+    case "barBtn":renderCart();break;
+    case "toCheckout":renderCheckout();break;
+    case "submit":submitOrder();break;
+    case "backCart":renderCart();break;
+    case "historyBtn":openHistory();break;
+    case "finish":closeSheet();if(inTG)tg.close();break;
+  }
+});
+$("sortSel").addEventListener("change",e=>{S.sort=e.target.value;renderList();});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.dataset&&e.target.dataset.open)openProduct(e.target.dataset.open);if(e.key==="Escape"&&S.sheet)closeSheet()});
+$("scrim").addEventListener("click",closeSheet);
+$("q").addEventListener("input",e=>{S.q=e.target.value;renderList()});
+
+/* ---------- boot ---------- */
+function cacheGet(){try{const v=sessionStorage.getItem("shop_products");return v?JSON.parse(v):null}catch(e){return null}}
+function cacheSet(v){try{sessionStorage.setItem("shop_products",JSON.stringify(v))}catch(e){}}
+async function fetchProducts(timeoutMs){
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(), timeoutMs);
+  try{
+    const r=await fetch(CONFIG.API_URL+"/api/products",{signal:ctrl.signal});
+    if(!r.ok) throw 0;
+    return await r.json();
+  }finally{clearTimeout(timer)}
+}
+async function boot(){
+  S.loading=true;S.error=false;S.waking=false;renderList();
+  const cached = DEMO?null:cacheGet();
+  if(cached && Array.isArray(cached) && cached.length){
+    S.products=cached; S.loading=false; renderChrome(); renderList(); renderBar();
+    // stale-while-revalidate
+    try{ const fresh=await fetchProducts(15000); S.products=fresh; cacheSet(fresh);}catch(e){}
+    Object.keys(S.cart).forEach(id=>{if(!byId(id))delete S.cart[id]});
+    renderChrome(); renderList(); renderBar();
+    return;
+  }
+  try{
+    if(DEMO){S.products=DEMO_PRODUCTS}
+    else{
+      const wakeTimer=setTimeout(()=>{S.waking=true; if(S.loading) renderList();}, 4000);
+      let lastErr;
+      for(let attempt=0; attempt<3; attempt++){
+        try{ S.products = await fetchProducts(20000); lastErr=null; break; }
+        catch(e){ lastErr=e; await new Promise(r=>setTimeout(r, 1500*(attempt+1))); }
+      }
+      clearTimeout(wakeTimer);
+      if(lastErr) throw lastErr;
+      cacheSet(S.products);
+    }
+    Object.keys(S.cart).forEach(id=>{if(!byId(id))delete S.cart[id]});
+  }catch(e){S.error=true}
+  S.loading=false;S.waking=false;renderChrome();renderList();renderBar();
+}
+if(tg){
+  tg.ready();tg.expand();
+  tg.onEvent("themeChanged",applyTheme);
+  tg.MainButton.onClick(renderCart);
+  tg.BackButton.onClick(()=>{if(S.sheet==="checkout")renderCart();else closeSheet()});
+}
+applyTheme();renderChrome();boot();
+</script>
+</body>
+</html>
