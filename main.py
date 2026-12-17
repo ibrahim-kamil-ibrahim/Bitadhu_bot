@@ -1042,6 +1042,18 @@ async def cb_user_menu(c: CallbackQuery):
             )
 
 
+_not_cmd = ~(F.text & F.text.startswith("/"))
+
+
+@router.message.middleware()
+async def _clear_state_on_command(handler, event: Message, data: dict):
+    if event.text and event.text.startswith("/"):
+        st = data.get("state")
+        if st is not None:
+            await st.clear()
+    return await handler(event, data)
+
+
 @router.message(CommandStart())
 async def cmd_start(m: Message):
     try:
@@ -1197,7 +1209,7 @@ async def cmd_addproduct(m: Message, state: FSMContext):
     await m.answer("Product name?")
 
 
-@router.message(ProductForm.name, _admin_filter())
+@router.message(ProductForm.name, _admin_filter(), _not_cmd)
 async def addp_name(m: Message, state: FSMContext):
     name = (m.text or "").strip()
     if len(name) < 2:
@@ -1207,7 +1219,7 @@ async def addp_name(m: Message, state: FSMContext):
     await m.answer("Category? (e.g. Nyaata, Uffata)")
 
 
-@router.message(ProductForm.category, _admin_filter())
+@router.message(ProductForm.category, _admin_filter(), _not_cmd)
 async def addp_category(m: Message, state: FSMContext):
     cat = (m.text or "").strip() or "Kan biraa"
     await state.update_data(category=cat)
@@ -1215,7 +1227,7 @@ async def addp_category(m: Message, state: FSMContext):
     await m.answer("Price? (numbers only)")
 
 
-@router.message(ProductForm.price, _admin_filter())
+@router.message(ProductForm.price, _admin_filter(), _not_cmd)
 async def addp_price(m: Message, state: FSMContext):
     try:
         price = float((m.text or "").replace(",", "").strip())
@@ -1228,7 +1240,7 @@ async def addp_price(m: Message, state: FSMContext):
     await m.answer("Send a product photo, or type a public image URL (or '-' to skip).")
 
 
-@router.message(ProductForm.photo, _admin_filter())
+@router.message(ProductForm.photo, _admin_filter(), _not_cmd)
 async def addp_photo(m: Message, state: FSMContext):
     image = ""
     if m.photo:
@@ -1242,7 +1254,7 @@ async def addp_photo(m: Message, state: FSMContext):
     await m.answer("Description? (or '-' to skip)")
 
 
-@router.message(ProductForm.description, _admin_filter())
+@router.message(ProductForm.description, _admin_filter(), _not_cmd)
 async def addp_desc(m: Message, state: FSMContext):
     desc = (m.text or "").strip()
     if desc == "-":
@@ -1252,7 +1264,7 @@ async def addp_desc(m: Message, state: FSMContext):
     await m.answer("Stock? (number, or '-' for unlimited)")
 
 
-@router.message(ProductForm.stock, _admin_filter())
+@router.message(ProductForm.stock, _admin_filter(), _not_cmd)
 async def addp_stock(m: Message, state: FSMContext):
     raw = (m.text or "").strip()
     stock = None
@@ -1301,7 +1313,7 @@ _EDIT_PROMPTS = {
 }
 
 
-@router.message(EditProductForm.value, _admin_filter())
+@router.message(EditProductForm.value, _admin_filter(), _not_cmd)
 async def editp_value(m: Message, state: FSMContext):
     data = await state.get_data()
     pid = data.get("pid", "")
@@ -1426,7 +1438,7 @@ async def cmd_adddriver(m: Message, command: CommandObject, state: FSMContext):
     await m.answer("Driver Full Name? (or /cancel)")
 
 
-@router.message(AddDriverForm.name, _admin_filter())
+@router.message(AddDriverForm.name, _admin_filter(), _not_cmd)
 async def adddrv_name(m: Message, state: FSMContext):
     name = (m.text or "").strip()
     if len(name) < 2:
@@ -1436,7 +1448,7 @@ async def adddrv_name(m: Message, state: FSMContext):
     await m.answer("Driver Phone Number? (e.g. 0911223344)")
 
 
-@router.message(AddDriverForm.phone, _admin_filter())
+@router.message(AddDriverForm.phone, _admin_filter(), _not_cmd)
 async def adddrv_phone(m: Message, state: FSMContext):
     phone = (m.text or "").strip()
     digits = re.sub(r"\D", "", phone)
@@ -1514,7 +1526,7 @@ async def on_driver_contact(m: Message):
     )
 
 
-@router.message(DeliveryPinForm.pin)
+@router.message(DeliveryPinForm.pin, _not_cmd)
 async def drv_enter_pin(m: Message, state: FSMContext):
     data = await state.get_data()
     order_id = data.get("order_id", "")
