@@ -309,11 +309,8 @@ function renderCheckout(){
     ${cityHtml}
     <div class="err" id="eCity"></div>
     <div id="addrWrap" style="display:${deliveryMethod==="pickup"?"none":"block"}">
-      <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" placeholder="Paste Google Maps link here, or tap a button below" value="${esc(saved.address&&saved.address!=="Pickup at shop"?saved.address:"")}">
-      <div style="display:flex;gap:8px;margin-top:6px">
-        <button type="button" class="ghost" id="useGpsAddr" style="flex:1;margin:0;padding:9px 10px;font-size:13px">${esc(t("useGps"))}</button>
-        <button type="button" class="ghost" id="openMaps" style="margin:0;padding:9px 10px;font-size:13px">${esc(t("openMaps"))}</button>
-      </div>
+      <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" placeholder="Paste Google Maps link here" value="${esc(saved.address&&saved.address!=="Pickup at shop"?saved.address:"")}">
+      <button type="button" class="ghost" id="openMaps" style="margin-top:6px;padding:9px 10px;font-size:13px">${esc(t("openMaps"))}</button>
       <div class="err" id="eAddr"></div>
     </div>
     <label for="cName">${esc(t("name"))}</label><input class="field" id="cName" autocomplete="name" value="${esc(tgName||saved.name||"")}">
@@ -327,9 +324,6 @@ function renderCheckout(){
     <div class="err" id="eSend"></div>
     <button class="primary" id="submit">${esc(t("send"))}</button>
     <button class="ghost" id="backCart">${esc(t("back"))}</button>`);
-  if(deliveryMethod==="delivery"&&!saved.address&&navigator.permissions&&navigator.geolocation){
-    navigator.permissions.query({name:"geolocation"}).then(p=>{if(p.state==="granted")fillGpsAddress(true)}).catch(()=>{});
-  }
 }
 
 async function setCoordsAddress(lat,lng,approx){
