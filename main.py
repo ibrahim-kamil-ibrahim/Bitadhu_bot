@@ -31,7 +31,10 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    KeyboardButton,
     Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     Update,
     WebAppInfo,
 )
@@ -497,6 +500,32 @@ def _get_driver_sync(driver_id: str) -> dict | None:
             return dict(row) if row else None
 
 
+def _link_driver_by_phone_sync(telegram_id: str, phone: str) -> dict | None:
+    digits = re.sub(r"\D", "", phone or "")
+    tail = digits[-9:] if len(digits) >= 9 else digits
+    if not tail:
+        return None
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT driver_id,name,phone,active FROM drivers WHERE active = TRUE")
+            rows = cur.fetchall()
+            match = None
+            for r in rows:
+                rd = re.sub(r"\D", "", r.get("phone", "") or "")
+                if rd.endswith(tail) or (len(rd) >= 9 and digits.endswith(rd[-9:])):
+                    match = dict(r)
+                    break
+            if not match:
+                return None
+            old_id = match["driver_id"]
+            if old_id != str(telegram_id):
+                cur.execute("UPDATE drivers SET driver_id=%s WHERE driver_id=%s", (str(telegram_id), old_id))
+                cur.execute("UPDATE orders SET driver_id=%s WHERE driver_id=%s", (str(telegram_id), old_id))
+                match["driver_id"] = str(telegram_id)
+        conn.commit()
+    return match
+
+
 def _toggle_driver_sync(driver_id: str) -> bool:
     with _db_conn() as conn:
         with conn.cursor() as cur:
@@ -833,6 +862,11 @@ class EditProductForm(StatesGroup):
 
 class DeliveryPinForm(StatesGroup):
     pin = State()
+
+
+class AddDriverForm(StatesGroup):
+    name = State()
+    phone = State()
 
 
 def esc(s) -> str:
@@ -1373,21 +1407,54 @@ async def cmd_myid(m: Message):
 
 
 @router.message(Command("adddriver"), _admin_filter())
-async def cmd_adddriver(m: Message, command: CommandObject):
+async def cmd_adddriver(m: Message, command: CommandObject, state: FSMContext):
     parts = (command.args or "").strip().split(maxsplit=2)
-    if len(parts) < 3 or not parts[0].lstrip("-").isdigit():
-        return await m.answer("Usage: <code>/adddriver &lt;telegram_id&gt; &lt;name&gt; &lt;phone&gt;</code>\n(Driver can get their ID via /myid)")
-    did, name, phone = parts[0], parts[1], parts[2]
+    if len(parts) >= 3 and parts[0].lstrip("-").isdigit():
+        did, name, phone = parts[0], parts[1], parts[2]
+        try:
+            await asyncio.to_thread(_add_driver_sync, did, name, phone)
+        except Exception:
+            log.exception("adddriver failed")
+            return await m.answer("Failed to save driver.")
+        await m.answer(f"Driver saved: <b>{esc(name)}</b> ({esc(phone)})")
+        try:
+            await bot.send_message(int(did), "You have been registered as a delivery driver! Send /driver anytime to see your assigned deliveries.")
+        except Exception:
+            pass
+        return
+    await state.set_state(AddDriverForm.name)
+    await m.answer("Driver Full Name? (or /cancel)")
+
+
+@router.message(AddDriverForm.name, _admin_filter())
+async def adddrv_name(m: Message, state: FSMContext):
+    name = (m.text or "").strip()
+    if len(name) < 2:
+        return await m.answer("Please enter the driver's full name:")
+    await state.update_data(name=name)
+    await state.set_state(AddDriverForm.phone)
+    await m.answer("Driver Phone Number? (e.g. 0911223344)")
+
+
+@router.message(AddDriverForm.phone, _admin_filter())
+async def adddrv_phone(m: Message, state: FSMContext):
+    phone = (m.text or "").strip()
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) < 7:
+        return await m.answer("Please enter a valid phone number:")
+    data = await state.get_data()
+    name = data.get("name", "")
+    await state.clear()
+    did = digits
     try:
         await asyncio.to_thread(_add_driver_sync, did, name, phone)
     except Exception:
         log.exception("adddriver failed")
         return await m.answer("Failed to save driver.")
-    await m.answer(f"Driver saved: <b>{esc(name)}</b> (<code>{esc(did)}</code>, {esc(phone)})")
-    try:
-        await bot.send_message(int(did), "You have been registered as a delivery driver! Send /driver anytime to see your assigned deliveries.")
-    except Exception:
-        pass
+    await m.answer(
+        f"\u2705 Driver added: <b>{esc(name)}</b> ({esc(phone)})\n\n"
+        f"<i>Tip: Ask the driver to open the bot and send /driver to link their Telegram account.</i>"
+    )
 
 
 @router.message(Command("drivers"), _admin_filter())
@@ -1398,11 +1465,11 @@ async def cmd_drivers(m: Message):
         log.exception("list drivers failed")
         return await m.answer("Could not load drivers.")
     if not rows:
-        return await m.answer("No drivers registered. Add one with:\n<code>/adddriver &lt;telegram_id&gt; &lt;name&gt; &lt;phone&gt;</code>")
+        return await m.answer("No drivers registered. Add one with /adddriver")
     for d in rows[:30]:
         active = bool(d.get("active", True))
         did = str(d.get("driver_id", ""))
-        txt = f"\U0001F69A <b>{esc(d.get('name',''))}</b> (<code>{esc(did)}</code>)\n\U0001F4DE {esc(d.get('phone',''))} | {'active' if active else 'unactive'}"
+        txt = f"\U0001F69A <b>{esc(d.get('name',''))}</b>\n\U0001F4DE {esc(d.get('phone',''))} | {'active' if active else 'unactive'}"
         await m.answer(txt, reply_markup=driver_kb(did, active))
 
 
@@ -1415,13 +1482,36 @@ async def cmd_driver(m: Message):
     except Exception:
         return await m.answer("Could not check driver status.")
     if not drv or not bool(drv.get("active", True)):
-        return await m.answer(f"You are not an active driver. Your ID is <code>{esc(did)}</code> — share it with the shop admin.")
+        kb = ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text="\U0001F4F1 Link my phone number", request_contact=True)]],
+            resize_keyboard=True,
+            one_time_keyboard=True,
+        )
+        return await m.answer(
+            "Tap <b>Link my phone number</b> below to activate your driver account:",
+            reply_markup=kb,
+        )
     rows = await asyncio.to_thread(_driver_orders_sync, did)
     if not rows:
         return await m.answer("No active deliveries assigned to you right now.")
     for r in rows:
         d = _order_row_to_dict(r)
         await m.answer(_format_driver_order(d), reply_markup=driver_order_kb(d.get("order_id", "")))
+
+
+@router.message(F.contact)
+async def on_driver_contact(m: Message):
+    if not m.contact or not m.contact.phone_number:
+        return
+    if m.contact.user_id and m.contact.user_id != m.from_user.id:
+        return await m.answer("Please share your own phone number.")
+    drv = await asyncio.to_thread(_link_driver_by_phone_sync, str(m.from_user.id), m.contact.phone_number)
+    if not drv:
+        return await m.answer("This phone number is not registered as an active driver.", reply_markup=ReplyKeyboardRemove())
+    await m.answer(
+        f"\u2705 Welcome, <b>{esc(drv['name'])}</b>! Your driver account is now linked. Send /driver anytime.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
 
 
 @router.message(DeliveryPinForm.pin)
