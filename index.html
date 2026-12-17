@@ -139,7 +139,8 @@ const I18N = {
     history:"Ajajawwan koo",noOrders:"Ajajni hin jiru.",waking:"Sarvariin ka'aa jira... yeroo muraasa eegaa.",
     payHint:"Erga ajajtee booda, suuraa kaffaltii botitti ergi.",
     useTgPhone:"\U0001F4F1 Bilbila Telegram fayyadami",phoneOther:"Ykn lakkoofsa biraa galchi",
-    useGps:"\U0001F4CD Bakka Google Maps irraa fudhadhu",locating:"Bakka barbaadaa jira..."},
+    useGps:"\U0001F4CD Bakka Google Maps irraa fudhadhu",locating:"Bakka barbaadaa jira...",
+    openMaps:"\U0001F5FA Google Maps bani",delivLabel:"Haala geejjibaa",deliv:"\U0001F69A Delivery",pickup:"\U0001F3EA Pickup"},
   am:{search:"ምርት ፈልግ",all:"ሁሉም",add:"ወደ ጋሪ ጨምር",cart:"ጋሪ",order:"ትዕዛዝ ስጥ",view:"ጋሪ ይመልከቱ",
     total:"ጠቅላላ",empty:"ምንም ምርት አልተገኘም።",cartEmpty:"ጋሪዎ ባዶ ነው። መጀመሪያ ምርት ይምረጡ።",
     sold:"አልቋል",details:"የትዕዛዝ መረጃ",name:"ስም",phone:"ስልክ",address:"አድራሻ",
@@ -152,7 +153,8 @@ const I18N = {
     history:"ትዕዛዞቼ",noOrders:"ምንም ትዕዛዝ የለም።",waking:"አገልጋዩ እየነቃ ነው... ትንሽ ይጠብቁ።",
     payHint:"ከትዕዛዝ በኋላ የክፍያ ስክሪንሾቱን በቦት ይላኩ።",
     useTgPhone:"\U0001F4F1 የቴሌግራም ስልክ ይጠቀሙ",phoneOther:"ወይም ሌላ ቁጥር ያስገቡ",
-    useGps:"\U0001F4CD ከ Google Maps አድራሻ ይውሰዱ",locating:"አድራሻ በመፈለግ ላይ..."},
+    useGps:"\U0001F4CD ከ Google Maps አድራሻ ይውሰዱ",locating:"አድራሻ በመፈለግ ላይ...",
+    openMaps:"\U0001F5FA Google Maps ክፈት",delivLabel:"የአቅርቦት ሁኔታ",deliv:"\U0001F69A Delivery",pickup:"\U0001F3EA Pickup"},
   en:{search:"Search products",all:"All",add:"Add to cart",cart:"Cart",order:"Place order",view:"View cart",
     total:"Total",empty:"No products found.",cartEmpty:"Your cart is empty. Pick something first.",
     sold:"Sold out",details:"Order details",name:"Name",phone:"Phone",address:"Address",
@@ -165,7 +167,8 @@ const I18N = {
     history:"My orders",noOrders:"No orders yet.",waking:"Server is waking up... please wait a moment.",
     payHint:"After ordering, send your payment screenshot in the bot.",
     useTgPhone:"\U0001F4F1 Use Telegram phone",phoneOther:"Or enter another number",
-    useGps:"\U0001F4CD Use Google Maps location",locating:"Getting location..."}
+    useGps:"\U0001F4CD Use Google Maps location",locating:"Getting location...",
+    openMaps:"\U0001F5FA Open Google Maps",delivLabel:"Delivery method",deliv:"\U0001F69A Delivery",pickup:"\U0001F3EA Pickup"}
 };
 
 const DEMO_PRODUCTS = [
@@ -275,55 +278,103 @@ function renderCart(){
     <div class="total"><span>${esc(t("total"))}</span><span>${esc(money(cartTotal()))}</span></div>
     <button class="primary" id="toCheckout">${esc(t("order"))}</button>`);
 }
+let deliveryMethod="delivery";
 function renderCheckout(){
   const u=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user)||{};
   const tgName=[u.first_name,u.last_name].filter(Boolean).join(" ")||(u.username?"@"+u.username:"");
   const saved=load("customer",true)||{};
   openSheet("checkout",`<h2>${esc(t("details"))}</h2>
+    <label>${esc(t("delivLabel"))}</label>
+    <div style="display:flex;gap:8px;margin-top:4px">
+      <button type="button" class="${deliveryMethod==="delivery"?"primary":"ghost"}" data-dm="delivery" style="flex:1;margin:0;padding:10px">${esc(t("deliv"))}</button>
+      <button type="button" class="${deliveryMethod==="pickup"?"primary":"ghost"}" data-dm="pickup" style="flex:1;margin:0;padding:10px">${esc(t("pickup"))}</button>
+    </div>
     <label for="cName">${esc(t("name"))}</label><input class="field" id="cName" autocomplete="name" value="${esc(tgName||saved.name||"")}">
     <div class="err" id="eName"></div>
     <label for="cPhone">${esc(t("phone"))}</label><input class="field" id="cPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="${esc(t("phoneOther"))}" value="${esc(saved.phone||"")}">
     ${tg&&tg.requestContact?`<button type="button" class="ghost" id="useTgPhone" style="margin-top:6px;padding:8px 12px;font-size:13px">${esc(t("useTgPhone"))}</button>`:""}
     <div class="err" id="ePhone"></div>
-    <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" value="${esc(saved.address||"")}">
-    <button type="button" class="ghost" id="useGpsAddr" style="margin-top:6px;padding:8px 12px;font-size:13px">${esc(t("useGps"))}</button>
-    <div class="err" id="eAddr"></div>
+    <div id="addrWrap" style="display:${deliveryMethod==="pickup"?"none":"block"}">
+      <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" value="${esc(saved.address||"")}">
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button type="button" class="ghost" id="useGpsAddr" style="flex:1;margin:0;padding:8px 10px;font-size:13px">${esc(t("useGps"))}</button>
+        <button type="button" class="ghost" id="openMaps" style="margin:0;padding:8px 10px;font-size:13px">${esc(t("openMaps"))}</button>
+      </div>
+      <div class="err" id="eAddr"></div>
+    </div>
     <label for="cNote">${esc(t("note"))}</label><textarea class="field" id="cNote" rows="2"></textarea>
     <div class="total"><span>${esc(t("total"))}</span><span>${esc(money(cartTotal()))}</span></div>
     <div class="err" id="eSend"></div>
     <button class="primary" id="submit">${esc(t("send"))}</button>
     <button class="ghost" id="backCart">${esc(t("back"))}</button>`);
-  if(!saved.address&&navigator.permissions&&navigator.geolocation){
+  if(deliveryMethod==="delivery"&&!saved.address&&navigator.permissions&&navigator.geolocation){
     navigator.permissions.query({name:"geolocation"}).then(p=>{if(p.state==="granted")fillGpsAddress(true)}).catch(()=>{});
   }
+}
+
+async function setCoordsAddress(lat,lng,approx){
+  const inp=$("cAddr"); if(!inp) return;
+  const la=Number(lat).toFixed(6), ln=Number(lng).toFixed(6);
+  const mapsUrl=`https://maps.google.com/?q=${la},${ln}`;
+  let label="";
+  try{
+    const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${la}&lon=${ln}`);
+    const d=await r.json().catch(()=>({}));
+    const a=d.address||{};
+    label=[a.road||a.neighbourhood||a.suburb,a.city||a.town||a.state].filter(Boolean).join(", ");
+  }catch(_){}
+  const base=label?`${label} (${mapsUrl})`:mapsUrl;
+  inp.value=approx?`${base} [approx]`:base;
 }
 
 async function fillGpsAddress(silent){
   const btn=$("useGpsAddr"), inp=$("cAddr"), err=$("eAddr");
   if(!inp) return;
-  if(!navigator.geolocation){ if(!silent&&err) err.textContent="Location not supported"; return; }
   if(btn){ btn.disabled=true; btn.textContent=t("locating"); }
   if(err) err.textContent="";
-  const onPos=async pos=>{
-    const lat=pos.coords.latitude.toFixed(6), lng=pos.coords.longitude.toFixed(6);
-    const mapsUrl=`https://maps.google.com/?q=${lat},${lng}`;
-    let label="";
+  const done=()=>{ if(btn){ btn.disabled=false; btn.textContent=t("useGps"); } };
+
+  // 1. Try Telegram native LocationManager if available
+  if(tg&&tg.LocationManager){
     try{
-      const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
-      const d=await r.json().catch(()=>({}));
-      const a=d.address||{};
-      label=[a.road||a.neighbourhood||a.suburb,a.city||a.town||a.state].filter(Boolean).join(", ");
+      const loc=await new Promise(resolve=>{
+        tg.LocationManager.init(()=>{
+          if(!tg.LocationManager.isLocationAvailable) return resolve(null);
+          tg.LocationManager.getLocation(l=>resolve(l||null));
+        });
+      });
+      if(loc&&loc.latitude!=null&&loc.longitude!=null){
+        await setCoordsAddress(loc.latitude,loc.longitude,false);
+        return done();
+      }
     }catch(_){}
-    inp.value=label?`${label} (${mapsUrl})`:mapsUrl;
-    if(btn){ btn.disabled=false; btn.textContent=t("useGps"); }
-  };
-  const onFail=e=>{
-    if(btn){ btn.disabled=false; btn.textContent=t("useGps"); }
-    if(!silent&&err) err.textContent="Location unavailable — please type your address.";
-  };
-  navigator.geolocation.getCurrentPosition(onPos,()=>{
-    navigator.geolocation.getCurrentPosition(onPos,onFail,{enableHighAccuracy:false,timeout:15000,maximumAge:300000});
-  },{enableHighAccuracy:true,timeout:6000,maximumAge:60000});
+  }
+
+  // 2. Try browser geolocation (high accuracy -> network/cached)
+  if(navigator.geolocation){
+    const geoPos=await new Promise(resolve=>{
+      navigator.geolocation.getCurrentPosition(resolve,()=>{
+        navigator.geolocation.getCurrentPosition(resolve,()=>resolve(null),{enableHighAccuracy:false,timeout:12000,maximumAge:300000});
+      },{enableHighAccuracy:true,timeout:5000,maximumAge:60000});
+    });
+    if(geoPos&&geoPos.coords){
+      await setCoordsAddress(geoPos.coords.latitude,geoPos.coords.longitude,false);
+      return done();
+    }
+  }
+
+  // 3. Fallback to approximate IP location so desktop/blocked WebViews still work
+  try{
+    const r=await fetch("https://ipwho.is/");
+    const d=await r.json().catch(()=>({}));
+    if(d&&d.success&&d.latitude!=null&&d.longitude!=null){
+      await setCoordsAddress(d.latitude,d.longitude,true);
+      return done();
+    }
+  }catch(_){}
+
+  done();
+  if(!silent&&err) err.textContent="Location unavailable — type your address or tap Open Google Maps.";
 }
 
 function fillTgPhone(){
@@ -364,8 +415,14 @@ async function openHistory(){
 const phoneOk = v => { const d=v.replace(/[\s\-()]/g,""); return /^(\+?251|0)?[79]\d{8}$/.test(d) || /^\+\d{8,15}$/.test(d); };
 async function submitOrder(){
   if(S.busy) return;
-  const v={name:$("cName").value.trim(),phone:$("cPhone").value.trim(),address:$("cAddr").value.trim(),note:$("cNote").value.trim()};
-  const errs={eName:v.name.length<2?t("errName"):"",ePhone:phoneOk(v.phone)?"":t("errPhone"),eAddr:v.address.length<3?t("errAddr"):""};
+  const v={
+    name:$("cName").value.trim(),
+    phone:$("cPhone").value.trim(),
+    address:deliveryMethod==="pickup"?"Pickup at shop":$("cAddr").value.trim(),
+    note:$("cNote").value.trim(),
+    delivery_method:deliveryMethod
+  };
+  const errs={eName:v.name.length<2?t("errName"):"",ePhone:phoneOk(v.phone)?"":t("errPhone"),eAddr:deliveryMethod==="delivery"&&v.address.length<3?t("errAddr"):""};
   Object.entries(errs).forEach(([k,m])=>$(k).textContent=m);
   if(Object.values(errs).some(Boolean)) return;
   S.busy=true; $("submit").disabled=true; $("submit").textContent=t("sending"); $("eSend").textContent="";
@@ -407,8 +464,9 @@ document.addEventListener("click",e=>{
   const g=e.target.closest("[data-gimg]");
   if(g){const m=$("gMain"); if(m){m.style.backgroundImage=`url('${g.dataset.gimg}')`; m.classList.remove("empty"); const price=m.querySelector(".price"); m.innerHTML=""; if(price) m.appendChild(price); }
     document.querySelectorAll("[data-gimg]").forEach(b=>b.style.borderColor="var(--line)"); g.style.borderColor="var(--accent)"; return;}
-  const el=e.target.closest("[data-inc],[data-dec],[data-open],[data-cat],[data-close],#lang,#retry,#barBtn,#toCheckout,#submit,#backCart,#finish,#historyBtn,#useTgPhone,#useGpsAddr");
+  const el=e.target.closest("[data-inc],[data-dec],[data-open],[data-cat],[data-dm],[data-close],#lang,#retry,#barBtn,#toCheckout,#submit,#backCart,#finish,#historyBtn,#useTgPhone,#useGpsAddr,#openMaps");
   if(!el) return;
+  if(el.dataset.dm){deliveryMethod=el.dataset.dm;renderCheckout();return}
   if(el.dataset.inc){setQty(el.dataset.inc,(S.cart[el.dataset.inc]||0)+1); if(el.hasAttribute("data-close")){closeSheet();toast(t("added"))} return}
   if(el.dataset.dec){setQty(el.dataset.dec,(S.cart[el.dataset.dec]||0)-1);return}
   if(el.dataset.open){openProduct(el.dataset.open);return}
@@ -424,6 +482,7 @@ document.addEventListener("click",e=>{
     case "historyBtn":openHistory();break;
     case "useTgPhone":fillTgPhone();break;
     case "useGpsAddr":fillGpsAddress(false);break;
+    case "openMaps":if(tg&&tg.openLink)tg.openLink("https://www.google.com/maps");else window.open("https://www.google.com/maps","_blank");break;
     case "finish":closeSheet();if(inTG)tg.close();break;
   }
 });

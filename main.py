@@ -233,6 +233,7 @@ class Customer(BaseModel):
     phone: str = Field(min_length=7, max_length=20)
     address: str = Field(min_length=3, max_length=200)
     note: str = Field(default="", max_length=300)
+    delivery_method: str = Field(default="delivery", max_length=30)
 
 
 class OrderIn(BaseModel):
@@ -610,6 +611,8 @@ async def create_order(body: OrderIn):
     
     order_id = new_order_id()
     c = body.customer
+    dmethod = "Pickup" if (c.delivery_method or "").strip().lower() == "pickup" else "Delivery"
+    addr_display = f"[{dmethod}] {c.address}"
     items_text = "; ".join(f"{l['name']} x{l['qty']}" for l in lines)
     row = {
         "order_id": order_id,
@@ -618,7 +621,7 @@ async def create_order(body: OrderIn):
         "username": user.get("username", "") or "",
         "name": c.name,
         "phone": c.phone,
-        "address": c.address,
+        "address": addr_display,
         "note": c.note,
         "items": items_text,
         "total": total,
@@ -635,7 +638,7 @@ async def create_order(body: OrderIn):
             await asyncio.to_thread(_delete_order_sync, order_id)
             raise HTTPException(status_code=409, detail=f"Order could not be placed: {exc}")
     invalidate_product_cache()
-    await _notify_order(user, order_id, lines, total, {"name": c.name, "phone": c.phone, "address": c.address})
+    await _notify_order(user, order_id, lines, total, {"name": c.name, "phone": c.phone, "address": addr_display, "delivery": dmethod})
     return {"ok": True, "order_id": order_id, "total": total}
 
 
@@ -807,8 +810,8 @@ async def _notify_order(user: dict, order_id: str, lines: list[dict], total: flo
     detail = "\n".join(
         f"{esc(l['name'])} x{l['qty']} = {money(l['sub'])}" for l in lines)
     uname = f"@{user['username']}" if user.get("username") else f"id {user['id']}"
-    admin_text = (f"<b>Ajaja haaraa #{esc(order_id)}</b>\n\n{detail}\n\n"
-                  f"<b>Waliigala: {money(total)}</b>\n\n"
+    admin_text = (f"<b>New Order #{esc(order_id)}</b> ({esc(customer.get('delivery', 'Delivery'))})\n\n{detail}\n\n"
+                  f"<b>Total: {money(total)}</b>\n\n"
                   f"{esc(customer['name'])} ({esc(uname)})\n"
                   f"{esc(customer['phone'])}\n{esc(customer['address'])}")
     for admin in ADMIN_IDS:
