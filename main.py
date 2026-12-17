@@ -569,13 +569,14 @@ def _assign_driver_sync(order_id: str, driver_id: str) -> dict | None:
     return dict(row) if row else None
 
 
-def _driver_orders_sync(driver_id: str) -> list[dict]:
+def _driver_orders_sync(driver_id: str, include_done: bool = False) -> list[dict]:
+    sql = "SELECT * FROM orders WHERE driver_id=%s"
+    if not include_done:
+        sql += " AND status NOT IN ('delivered','cancelled')"
+    sql += " ORDER BY created_at DESC LIMIT 30"
     with _db_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM orders WHERE driver_id=%s AND status NOT IN ('delivered','cancelled') ORDER BY created_at DESC LIMIT 20",
-                (str(driver_id),),
-            )
+            cur.execute(sql, (str(driver_id),))
             return [dict(r) for r in cur.fetchall()]
 
 
@@ -677,7 +678,7 @@ async def body_size_limit(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -788,6 +789,276 @@ async def create_order(body: OrderIn):
     invalidate_product_cache()
     await _notify_order(user, order_id, lines, total, {"name": c.name, "phone": c.phone, "address": addr_display, "delivery": dmethod})
     return {"ok": True, "order_id": order_id, "total": total}
+
+
+# --------------------------------------------------------------------------
+# Admin & Driver Web App API
+# --------------------------------------------------------------------------
+def _get_init_data(request: Request) -> str:
+    return request.headers.get("X-Telegram-Init-Data") or request.query_params.get("initData", "")
+
+
+def _require_admin(request: Request) -> dict:
+    user = validate_init_data(_get_init_data(request))
+    if not is_admin(user.get("id")):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+async def _require_driver(request: Request) -> dict:
+    user = validate_init_data(_get_init_data(request))
+    drv = await asyncio.to_thread(_get_driver_sync, str(user.get("id", "")))
+    if not drv or not bool(drv.get("active", True)):
+        raise HTTPException(status_code=403, detail="Active driver account required")
+    return {"user": user, "driver": drv}
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+class AssignIn(BaseModel):
+    driver_id: str
+
+
+class ProductIn(BaseModel):
+    id: str = ""
+    name: str = Field(min_length=2, max_length=120)
+    category: str = Field(default="General", max_length=80)
+    price: float = Field(ge=0)
+    image: str = Field(default="", max_length=1000)
+    description: str = Field(default="", max_length=1000)
+    stock: int | None = None
+    active: bool = True
+
+
+class DriverIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    phone: str = Field(min_length=7, max_length=30)
+    driver_id: str = ""
+
+
+class VerifyPinIn(BaseModel):
+    pin: str = Field(min_length=4, max_length=4)
+
+
+@app.get("/api/admin/orders")
+async def api_admin_orders(request: Request):
+    _require_admin(request)
+    rows = await asyncio.to_thread(_recent_orders_sync, 100)
+    out = []
+    for r in reversed(rows):
+        d = _order_row_to_dict(r)
+        if d.get("payment_photo"):
+            d["payment_photo_url"] = _format_image_urls(d["payment_photo"])
+        out.append(d)
+    return out
+
+
+@app.post("/api/admin/orders/{order_id}/status")
+async def api_admin_order_status(order_id: str, body: StatusIn, request: Request):
+    _require_admin(request)
+    status = body.status.strip().lower()
+    if status not in STATUS_MSG:
+        raise HTTPException(status_code=400, detail="Invalid status")
+    row = await asyncio.to_thread(_set_order_status_sync, order_id, status)
+    if not row:
+        raise HTTPException(status_code=404, detail="Order not found")
+    d = _order_row_to_dict(row)
+    extra_cust = ""
+    if status == "shipped":
+        pin = str(d.get("delivery_pin", "")).strip() or f"{random.randint(1000, 9999)}"
+        await asyncio.to_thread(_set_order_pin_sync, order_id, pin)
+        d["delivery_pin"] = pin
+        extra_cust = f"\n\n\U0001F510 Delivery PIN: <b>{pin}</b>\nGive this code to the driver when your order arrives."
+    try:
+        await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n{STATUS_MSG[status]}{extra_cust}")
+    except Exception:
+        pass
+    return {"ok": True, "order": d}
+
+
+@app.post("/api/admin/orders/{order_id}/assign")
+async def api_admin_assign_driver(order_id: str, body: AssignIn, request: Request):
+    _require_admin(request)
+    row = await asyncio.to_thread(_assign_driver_sync, order_id, body.driver_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Order not found")
+    d = _order_row_to_dict(row)
+    if not str(d.get("delivery_pin", "")).strip():
+        pin = f"{random.randint(1000, 9999)}"
+        await asyncio.to_thread(_set_order_pin_sync, order_id, pin)
+        d["delivery_pin"] = pin
+        try:
+            await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n\U0001F69A Driver assigned!\n\U0001F510 Delivery PIN: <b>{pin}</b>\nGive this code to the driver when your order arrives.")
+        except Exception:
+            pass
+    try:
+        await bot.send_message(int(body.driver_id), _format_driver_order(d), reply_markup=driver_order_kb(order_id))
+    except Exception:
+        pass
+    return {"ok": True, "order": d}
+
+
+@app.post("/api/admin/orders/{order_id}/payment")
+async def api_admin_payment(order_id: str, body: StatusIn, request: Request):
+    _require_admin(request)
+    status = "confirmed" if body.status == "confirmed" else "rejected"
+    row = await asyncio.to_thread(_set_payment_status_sync, order_id, status)
+    if not row:
+        raise HTTPException(status_code=404, detail="Order not found")
+    d = _order_row_to_dict(row)
+    msg = "Payment confirmed. Thank you." if status == "confirmed" else "Payment was not confirmed. Please contact the shop."
+    try:
+        await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n{msg}")
+    except Exception:
+        pass
+    return {"ok": True, "order": d}
+
+
+@app.get("/api/admin/products")
+async def api_admin_products(request: Request):
+    _require_admin(request)
+    rows = await asyncio.to_thread(_load_products_sync_all)
+    out = []
+    for r in rows:
+        p = _row_to_product(r)
+        p["raw_image"] = str(r.get("image", "") or "").strip()
+        out.append(p)
+    return out
+
+
+@app.post("/api/admin/products")
+async def api_admin_save_product(body: ProductIn, request: Request):
+    _require_admin(request)
+    pid = body.id.strip() or str(int(time.time()))
+    await asyncio.to_thread(
+        _add_product_sync, pid, body.name.strip(), body.category.strip() or "General",
+        float(body.price), body.image.strip(), body.description.strip(), body.stock, body.active,
+    )
+    invalidate_product_cache()
+    return {"ok": True, "id": pid}
+
+
+@app.post("/api/admin/products/{pid}/toggle")
+async def api_admin_toggle_product(pid: str, request: Request):
+    _require_admin(request)
+    try:
+        new_active = await asyncio.to_thread(_toggle_product_sync, pid)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Product not found")
+    invalidate_product_cache()
+    return {"ok": True, "active": new_active}
+
+
+@app.delete("/api/admin/products/{pid}")
+async def api_admin_delete_product(pid: str, request: Request):
+    _require_admin(request)
+    try:
+        await asyncio.to_thread(_delete_product_sync, pid)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Product not found")
+    invalidate_product_cache()
+    return {"ok": True}
+
+
+@app.get("/api/admin/drivers")
+async def api_admin_drivers(request: Request):
+    _require_admin(request)
+    return await asyncio.to_thread(_list_drivers_sync, False)
+
+
+@app.post("/api/admin/drivers")
+async def api_admin_add_driver(body: DriverIn, request: Request):
+    _require_admin(request)
+    digits = re.sub(r"\D", "", body.phone)
+    if len(digits) < 7:
+        raise HTTPException(status_code=400, detail="Invalid phone number")
+    did = body.driver_id.strip() or digits
+    await asyncio.to_thread(_add_driver_sync, did, body.name.strip(), body.phone.strip())
+    return {"ok": True, "driver_id": did}
+
+
+@app.post("/api/admin/drivers/{did}/toggle")
+async def api_admin_toggle_driver(did: str, request: Request):
+    _require_admin(request)
+    try:
+        new_active = await asyncio.to_thread(_toggle_driver_sync, did)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    return {"ok": True, "active": new_active}
+
+
+@app.delete("/api/admin/drivers/{did}")
+async def api_admin_delete_driver(did: str, request: Request):
+    _require_admin(request)
+    try:
+        await asyncio.to_thread(_delete_driver_sync, did)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    return {"ok": True}
+
+
+@app.get("/api/admin/stats")
+async def api_admin_stats(request: Request):
+    _require_admin(request)
+    rows = await asyncio.to_thread(_recent_orders_sync, 500)
+    now = datetime.now(timezone.utc)
+    today_str = now.date().isoformat()
+    today_n, today_rev, week_n, week_rev, pending_n = 0, 0.0, 0, 0.0, 0
+    for r in rows:
+        d = _order_row_to_dict(r)
+        st = str(d.get("status", "")).lower()
+        if st in ("new", "confirmed", "shipped"):
+            pending_n += 1
+        if st == "cancelled":
+            continue
+        tot = float(d.get("total", 0) or 0)
+        ts = str(d.get("created_at", ""))
+        if ts.startswith(today_str):
+            today_n += 1
+            today_rev += tot
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if (now - dt).days < 7:
+                week_n += 1
+                week_rev += tot
+        except Exception:
+            pass
+    return {"today_orders": today_n, "today_revenue": today_rev, "week_orders": week_n, "week_revenue": week_rev, "pending_orders": pending_n}
+
+
+@app.get("/api/driver/orders")
+async def api_driver_orders(request: Request):
+    ctx = await _require_driver(request)
+    did = str(ctx["driver"]["driver_id"])
+    rows = await asyncio.to_thread(_driver_orders_sync, did, True)
+    safe_orders = []
+    for r in rows:
+        d = _order_row_to_dict(r)
+        d.pop("delivery_pin", None)
+        safe_orders.append(d)
+    return {"driver": ctx["driver"], "orders": safe_orders}
+
+
+@app.post("/api/driver/orders/{order_id}/verify")
+async def api_driver_verify(order_id: str, body: VerifyPinIn, request: Request):
+    ctx = await _require_driver(request)
+    did = str(ctx["driver"]["driver_id"])
+    ok, order = await asyncio.to_thread(_verify_delivery_pin_sync, order_id, did, body.pin)
+    if not ok:
+        raise HTTPException(status_code=400, detail="Wrong PIN or order not assigned to you")
+    if order:
+        try:
+            await bot.send_message(int(order.get("user_id")), f"#{esc(order_id)}\n\u2705 Your order has been delivered! Thank you.")
+        except Exception:
+            pass
+        for admin in ADMIN_IDS:
+            try:
+                await bot.send_message(int(admin), f"\u2705 Order <b>#{esc(order_id)}</b> delivered and verified with PIN.")
+            except Exception:
+                pass
+    return {"ok": True}
 
 
 # --------------------------------------------------------------------------
@@ -1085,6 +1356,17 @@ def _admin_filter():
     return F.from_user.id.in_(ADMIN_IDS)
 
 
+
+
+@router.message(Command("admin"), _admin_filter())
+async def cmd_admin_panel(m: Message):
+    if not WEBAPP_URL:
+        return await m.answer("WEBAPP_URL is not configured.")
+    url = f"{WEBAPP_URL.rstrip('/')}/admin.html"
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="\u2699\uFE0F Open Admin Panel", web_app=WebAppInfo(url=url))
+    ]])
+    await m.answer("<b>Admin Dashboard</b>\nManage orders, products, drivers, and stats:", reply_markup=kb)
 
 
 @router.message(Command("orders"), _admin_filter())
@@ -1510,6 +1792,12 @@ async def cmd_driver(m: Message):
             "Tap <b>Link my phone number</b> below to activate your driver account:",
             reply_markup=kb,
         )
+    if WEBAPP_URL:
+        url = f"{WEBAPP_URL.rstrip('/')}/driver.html"
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="\U0001F69A Open Driver App", web_app=WebAppInfo(url=url))
+        ]])
+        await m.answer(f"Welcome, <b>{esc(drv['name'])}</b>!", reply_markup=kb)
     rows = await asyncio.to_thread(_driver_orders_sync, did)
     if not rows:
         return await m.answer("No active deliveries assigned to you right now.")

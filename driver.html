@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Driver App — Dukaana Koo</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{
+    --bg:var(--tg-theme-bg-color,#0f1512);
+    --card:var(--tg-theme-secondary-bg-color,#18221d);
+    --text:var(--tg-theme-text-color,#eef5f0);
+    --muted:var(--tg-theme-hint-color,#8fa698);
+    --accent:var(--tg-theme-button-color,#34d399);
+    --accent-text:var(--tg-theme-button-text-color,#072216);
+    --line:rgba(255,255,255,.09);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:32px}
+  header{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 14px}
+  h1{margin:0 0 10px;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+  .tabs{display:flex;gap:8px}
+  .tab{flex:1;padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--muted);font-weight:600;font-size:13px;cursor:pointer;text-align:center}
+  .tab.on{background:var(--accent);color:var(--accent-text);border-color:transparent}
+  main{padding:12px 14px;max-width:600px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;text-transform:uppercase;background:rgba(168,85,247,.2);color:#c084fc}
+  .badge.delivered{background:rgba(34,197,94,.2);color:#4ade80}
+  .muted{color:var(--muted);font-size:13px}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  a.act,button.act{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--text);text-decoration:none;font-size:13px;font-weight:600;cursor:pointer}
+  .pin-box{display:flex;gap:8px;margin-top:12px}
+  .pin-in{flex:1;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:16px;font-weight:700;letter-spacing:4px;text-align:center}
+  .pin-btn{padding:11px 14px;border:none;border-radius:10px;background:var(--accent);color:var(--accent-text);font-weight:700;font-size:13px;cursor:pointer}
+  .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:9px 16px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
+  .toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="drvTitle">🚚 Driver App</span><button class="act" id="refreshBtn" style="padding:6px 10px;font-size:12px">↻ Refresh</button></h1>
+  <div class="tabs">
+    <button class="tab on" data-tab="active">📦 Active</button>
+    <button class="tab" data-tab="done">✅ Delivered</button>
+  </div>
+</header>
+<main id="app"><div class="muted" style="text-align:center;padding:30px">Loading...</div></main>
+<div class="toast" id="toast"></div>
+
+<script>
+const API_URL = "https://bitadhu-bot.onrender.com";
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+const money = v => `${Number(v || 0).toLocaleString()} ETB`;
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  setTimeout(() => t.classList.remove("on"), 2400);
+}
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({
+    "Content-Type": "application/json",
+    "X-Telegram-Init-Data": tg ? tg.initData : ""
+  }, opts.headers || {});
+  const res = await fetch(API_URL + path, Object.assign({}, opts, { headers }));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Request failed");
+  return data;
+}
+
+const S = { tab: "active", driver: null, orders: [] };
+
+function extractMapUrl(addr) {
+  const m = String(addr || "").match(/https?:\/\/[^\s)]+/);
+  if (m) return m[0];
+  return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr || "");
+}
+
+async function loadOrders() {
+  try {
+    const data = await api("/api/driver/orders");
+    S.driver = data.driver;
+    S.orders = data.orders || [];
+    if (S.driver && S.driver.name) $("drvTitle").textContent = `🚚 ${S.driver.name}`;
+    render();
+  } catch (e) {
+    $("app").innerHTML = `<div class="card"><b>Driver access required</b><p class="muted">${esc(e.message)}<br><br>Send <code>/driver</code> in the bot to link your phone number first.</p></div>`;
+  }
+}
+
+function render() {
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab));
+  const list = S.orders.filter(o => {
+    const st = (o.status || "").toLowerCase();
+    return S.tab === "done" ? st === "delivered" : st !== "delivered" && st !== "cancelled";
+  });
+  if (!list.length) {
+    $("app").innerHTML = `<div class="card muted" style="text-align:center;padding:24px">${S.tab === "done" ? "No completed deliveries yet." : "No active deliveries assigned to you."}</div>`;
+    return;
+  }
+  $("app").innerHTML = list.map(o => `
+    <div class="card">
+      <div class="row"><b>#${esc(o.order_id)}</b><span class="badge ${esc((o.status || "").toLowerCase())}">${esc(o.status)}</span></div>
+      <div style="margin:8px 0;font-size:14px"><b>${esc(o.name)}</b></div>
+      <div class="muted">${esc(o.items)} · <b>${money(o.total)}</b></div>
+      <div class="muted" style="margin-top:6px">📍 ${esc(o.address)}</div>
+      <div class="actions">
+        <a class="act" href="tel:${esc(o.phone)}">📞 Call Customer</a>
+        <a class="act" href="${esc(extractMapUrl(o.address))}" target="_blank" rel="noopener">🗺️ Open Google Maps</a>
+      </div>
+      ${S.tab === "active" ? `
+        <div class="pin-box">
+          <input class="pin-in" id="pin-${esc(o.order_id)}" type="tel" inputmode="numeric" maxlength="4" placeholder="4-digit PIN">
+          <button class="pin-btn" data-verify="${esc(o.order_id)}">✅ Confirm Delivery</button>
+        </div>` : ""}
+    </div>`).join("");
+}
+
+document.addEventListener("click", async e => {
+  const el = e.target.closest("[data-tab],[data-verify],#refreshBtn");
+  if (!el) return;
+  if (el.id === "refreshBtn") return await loadOrders();
+  if (el.dataset.tab) { S.tab = el.dataset.tab; return render(); }
+  if (el.dataset.verify) {
+    const oid = el.dataset.verify;
+    const pin = ($("pin-" + oid)?.value || "").trim();
+    if (!/^\d{4}$/.test(pin)) return toast("Enter 4-digit PIN from customer");
+    try {
+      el.disabled = true;
+      await api(`/api/driver/orders/${oid}/verify`, { method: "POST", body: JSON.stringify({ pin }) });
+      toast(`Order #${oid} delivered!`);
+      await loadOrders();
+    } catch (err) {
+      el.disabled = false;
+      toast(err.message || "Wrong PIN");
+    }
+  }
+});
+
+loadOrders();
+</script>
+</body>
+</html>
+

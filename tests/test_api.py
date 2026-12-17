@@ -258,4 +258,54 @@ def test_driver_keyboards_and_card():
     assert "Abebe" in card
 
 
+def test_admin_api_auth_and_orders(client, monkeypatch):
+    # Non-admin rejected
+    user_init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 999})
+    r = client.get("/api/admin/orders", headers={"X-Telegram-Init-Data": user_init})
+    assert r.status_code == 403
+
+    # Admin accepted
+    admin_init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 111})
+    async def fake_to_thread(fn, *args, **kwargs):
+        if getattr(fn, "__name__", "") == "_recent_orders_sync":
+            return [{"order_id": "261217-0001", "status": "new", "payment_status": "pending", "total": 100.0}]
+        return []
+    monkeypatch.setattr(main.asyncio, "to_thread", fake_to_thread)
+
+    r2 = client.get("/api/admin/orders", headers={"X-Telegram-Init-Data": admin_init})
+    assert r2.status_code == 200
+    assert r2.json()[0]["order_id"] == "261217-0001"
+
+
+def test_driver_api_orders_and_verify(client, monkeypatch):
+    drv_init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 555})
+
+    async def fake_to_thread(fn, *args, **kwargs):
+        name = getattr(fn, "__name__", "")
+        if name == "_get_driver_sync":
+            return {"driver_id": "555", "name": "Abebe", "phone": "0911223344", "active": True}
+        if name == "_driver_orders_sync":
+            return [{"order_id": "261217-0001", "status": "shipped", "delivery_pin": "4829", "total": 75.0}]
+        if name == "_verify_delivery_pin_sync":
+            return (args[2] == "4829", {"order_id": "261217-0001", "user_id": "42"})
+        return None
+
+    monkeypatch.setattr(main.asyncio, "to_thread", fake_to_thread)
+
+    r = client.get("/api/driver/orders", headers={"X-Telegram-Init-Data": drv_init})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["driver"]["name"] == "Abebe"
+    # delivery_pin must never be leaked to driver
+    assert "delivery_pin" not in data["orders"][0]
+
+    bad = client.post("/api/driver/orders/261217-0001/verify", json={"pin": "0000"}, headers={"X-Telegram-Init-Data": drv_init})
+    assert bad.status_code == 400
+
+    ok = client.post("/api/driver/orders/261217-0001/verify", json={"pin": "4829"}, headers={"X-Telegram-Init-Data": drv_init})
+    assert ok.status_code == 200
+    assert ok.json()["ok"] is True
+
+
+
 
