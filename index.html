@@ -309,7 +309,7 @@ function renderCheckout(){
     ${cityHtml}
     <div class="err" id="eCity"></div>
     <div id="addrWrap" style="display:${deliveryMethod==="pickup"?"none":"block"}">
-      <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" placeholder="Paste Google Maps link or tap button below" value="${esc(saved.address&&saved.address!=="Pickup at shop"?saved.address:"")}">
+      <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" placeholder="Paste Google Maps link here, or tap a button below" value="${esc(saved.address&&saved.address!=="Pickup at shop"?saved.address:"")}">
       <div style="display:flex;gap:8px;margin-top:6px">
         <button type="button" class="ghost" id="useGpsAddr" style="flex:1;margin:0;padding:9px 10px;font-size:13px">${esc(t("useGps"))}</button>
         <button type="button" class="ghost" id="openMaps" style="margin:0;padding:9px 10px;font-size:13px">${esc(t("openMaps"))}</button>
@@ -509,7 +509,12 @@ document.addEventListener("click",e=>{
     case "historyBtn":openHistory();break;
     case "useTgPhone":fillTgPhone();break;
     case "useGpsAddr":fillGpsAddress(false);break;
-    case "openMaps":if(tg&&tg.openLink)tg.openLink("https://www.google.com/maps");else window.open("https://www.google.com/maps","_blank");break;
+    case "openMaps":{
+      const c=selectedCity();
+      const mapUrl=c?`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.name)}`:"https://www.google.com/maps";
+      if(tg&&tg.openLink)tg.openLink(mapUrl);else window.open(mapUrl,"_blank");
+      break;
+    }
     case "finish":closeSheet();if(inTG)tg.close();break;
   }
 });
