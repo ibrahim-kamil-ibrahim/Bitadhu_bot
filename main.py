@@ -670,9 +670,16 @@ L = {
         "status_cancelled": "\u274C ትዕዛዝዎ ተሰርዟል። ጥያቄ ካለዎት ያነጋግሩን።",
     },
     "en": {
-        "webapp": "\U0001F6CD Open shop",
+        "webapp": "\U0001F6CD\uFE0F Open Shop",
         "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
-        "start": "Welcome, <b>{name}</b>! Browse and order from <b>{shop}</b>.",
+        "start": (
+            "\U0001F44B Welcome, <b>{name}</b>!\n\n"
+            "\u2728 <b>{shop}</b>\n"
+            "\u2022 Browse products &amp; live prices\n"
+            "\u2022 Place your order in seconds\n"
+            "\u2022 Track orders anytime with /myorders\n\n"
+            "\U0001F447 Tap <b>Open Shop</b> below to get started!"
+        ),
         "help": "/start - Open shop\n/help - Help\n/myorders - My orders",
         "help_admin": "\n\n<b>Admin</b>\n/orders - Last 5 orders\n/addproduct - Add a product\n/editproduct &lt;id&gt; - Edit product\n/products - List products\n/delproduct &lt;id&gt; - Delete product\n/setstock &lt;id&gt; &lt;n&gt; - Set stock\n/broadcast &lt;msg&gt; - Message all users\n/stats - Statistics\n/refresh - Refresh products",
         "pay_shot": "Send a screenshot of your payment.",
@@ -686,10 +693,10 @@ L = {
 
 
 def tr(key: str) -> str:
-    return L[LOCALE].get(key, key)
+    return L.get(LOCALE, L["en"]).get(key, key)
 
 
-LOCALE = "om"
+LOCALE = os.getenv("BOT_LOCALE", "en")
 
 
 class ProductForm(StatesGroup):
@@ -716,8 +723,13 @@ async def bot_send(chat_id, text: str, reply_markup=None, parse_mode=ParseMode.H
 def webapp_kb() -> InlineKeyboardMarkup | None:
     if not WEBAPP_URL:
         return None
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-        text=tr("webapp"), web_app=WebAppInfo(url=WEBAPP_URL))]])
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=tr("webapp"), web_app=WebAppInfo(url=WEBAPP_URL))],
+        [
+            InlineKeyboardButton(text="\U0001F4E6 My Orders", callback_data="u:myorders"),
+            InlineKeyboardButton(text="\u2753 Help", callback_data="u:help"),
+        ],
+    ])
 
 
 def admin_kb(order_id: str) -> InlineKeyboardMarkup:
@@ -820,6 +832,28 @@ async def _notify_order(user: dict, order_id: str, lines: list[dict], total: flo
         await bot_send(int(user["id"]), confirm)
     except Exception:
         log.warning("could not send confirmation to customer")
+
+
+@router.callback_query(F.data.startswith("u:"))
+async def cb_user_menu(c: CallbackQuery):
+    action = c.data.split(":", 1)[1]
+    await c.answer()
+    if action == "help":
+        text = tr("help") + (tr("help_admin") if is_admin(c.from_user.id) else "")
+        await c.message.answer(text)
+    elif action == "myorders":
+        try:
+            rows = await asyncio.to_thread(_orders_for_user_sync, str(c.from_user.id), 5)
+        except Exception:
+            return await c.message.answer("Could not load orders.")
+        if not rows:
+            return await c.message.answer("You have no orders yet.")
+        for r in rows:
+            d = _order_row_to_dict(r)
+            await c.message.answer(
+                f"<b>#{esc(d.get('order_id',''))}</b> · {esc(d.get('status',''))}\n"
+                f"{esc(d.get('items',''))}\n<b>{money(float(d.get('total',0) or 0))}</b>"
+            )
 
 
 @router.message(CommandStart())
