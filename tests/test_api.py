@@ -232,3 +232,30 @@ def test_product_crud_keyboards_and_card():
     assert "e:done:123" in ecallbacks
 
 
+def test_driver_keyboards_and_card():
+    akb = main.admin_kb("261217-1234")
+    acbs = [btn.callback_data for row in akb.inline_keyboard for btn in row]
+    assert "o:assign:261217-1234" in acbs
+
+    dkb = main.driver_kb("999", True)
+    dcbs = [btn.callback_data for row in dkb.inline_keyboard for btn in row]
+    assert "d:toggle:999" in dcbs
+    assert "d:del:999" in dcbs
+
+    dokb = main.driver_order_kb("261217-1234")
+    docbs = [btn.callback_data for row in dokb.inline_keyboard for btn in row]
+    assert "drv:pin:261217-1234" in docbs
+
+    card = main._format_driver_order({
+        "order_id": "261217-1234",
+        "items": "Buna x1",
+        "total": 75.0,
+        "name": "Abebe",
+        "phone": "0911223344",
+        "address": "https://maps.google.com/?q=9.0,38.7",
+    })
+    assert "261217-1234" in card
+    assert "Abebe" in card
+
+
+

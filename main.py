@@ -70,7 +70,8 @@ dp.include_router(router)
 # --------------------------------------------------------------------------
 PRODUCT_FIELDS = ["id", "name", "category", "price", "image", "description", "stock", "active"]
 ORDER_FIELDS = ["order_id", "created_at", "user_id", "username", "name", "phone",
-                "address", "note", "items", "total", "status", "payment_status", "payment_photo"]
+                "address", "note", "items", "total", "status", "payment_status", "payment_photo",
+                "delivery_pin", "driver_id"]
 USER_FIELDS = ["user_id", "username", "first_name", "joined"]
 
 _product_cache = {"at": 0.0, "data": None}
@@ -122,6 +123,17 @@ def init_db_sync() -> None:
                     joined TEXT NOT NULL DEFAULT ''
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS drivers (
+                    driver_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    phone TEXT NOT NULL DEFAULT '',
+                    active BOOLEAN NOT NULL DEFAULT TRUE,
+                    added_at TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_pin TEXT NOT NULL DEFAULT ''")
+            cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_id TEXT NOT NULL DEFAULT ''")
         conn.commit()
 
 
@@ -451,6 +463,108 @@ def _update_product_field_sync(pid: str, field: str, value) -> dict:
     return dict(row)
 
 
+def _add_driver_sync(driver_id: str, name: str, phone: str) -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO drivers (driver_id, name, phone, active, added_at)
+                VALUES (%s, %s, %s, TRUE, %s)
+                ON CONFLICT (driver_id) DO UPDATE SET
+                  name=EXCLUDED.name, phone=EXCLUDED.phone, active=TRUE
+                """,
+                (str(driver_id), name, phone, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+        conn.commit()
+
+
+def _list_drivers_sync(active_only: bool = False) -> list[dict]:
+    sql = "SELECT driver_id,name,phone,active,added_at FROM drivers"
+    if active_only:
+        sql += " WHERE active = TRUE"
+    sql += " ORDER BY added_at DESC"
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            return [dict(r) for r in cur.fetchall()]
+
+
+def _get_driver_sync(driver_id: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT driver_id,name,phone,active,added_at FROM drivers WHERE driver_id=%s", (str(driver_id),))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+
+def _toggle_driver_sync(driver_id: str) -> bool:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT active FROM drivers WHERE driver_id=%s", (str(driver_id),))
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError(f"unknown driver {driver_id}")
+            new_active = not bool(row.get("active"))
+            cur.execute("UPDATE drivers SET active=%s WHERE driver_id=%s", (new_active, str(driver_id)))
+        conn.commit()
+    return new_active
+
+
+def _delete_driver_sync(driver_id: str) -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM drivers WHERE driver_id=%s", (str(driver_id),))
+            if cur.rowcount == 0:
+                raise ValueError(f"unknown driver {driver_id}")
+        conn.commit()
+
+
+def _set_order_pin_sync(order_id: str, pin: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE orders SET delivery_pin=%s WHERE order_id=%s RETURNING *", (pin, order_id))
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row) if row else None
+
+
+def _assign_driver_sync(order_id: str, driver_id: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE orders SET driver_id=%s WHERE order_id=%s RETURNING *", (str(driver_id), order_id))
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row) if row else None
+
+
+def _driver_orders_sync(driver_id: str) -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM orders WHERE driver_id=%s AND status NOT IN ('delivered','cancelled') ORDER BY created_at DESC LIMIT 20",
+                (str(driver_id),),
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+
+def _verify_delivery_pin_sync(order_id: str, driver_id: str, pin: str) -> tuple[bool, dict | None]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM orders WHERE order_id=%s", (order_id,))
+            row = cur.fetchone()
+            if not row:
+                return False, None
+            if str(row.get("driver_id", "")) != str(driver_id):
+                return False, dict(row)
+            expected = str(row.get("delivery_pin", "")).strip()
+            if not expected or expected != str(pin).strip():
+                return False, dict(row)
+            cur.execute("UPDATE orders SET status='delivered' WHERE order_id=%s RETURNING *", (order_id,))
+            updated = cur.fetchone()
+        conn.commit()
+    return True, dict(updated) if updated else dict(row)
+
+
 class SlidingWindowRateLimiter:
     def __init__(self, limit: int, window: int):
         self.limit = limit
@@ -628,6 +742,8 @@ async def create_order(body: OrderIn):
         "status": "new",
         "payment_status": "pending",
         "payment_photo": "",
+        "delivery_pin": "",
+        "driver_id": "",
     }
     async with _order_lock:
         await asyncio.to_thread(_append_order_sync, row)
@@ -651,7 +767,7 @@ L = {
         "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
         "start": "Baga nagaan dhufte, <b>{name}</b>! <b>{shop}</b> keessatti oomisha filadhuu fi ajajuu dandeessa.",
         "help": "/start - Dukaana banuu\n/help - Gargaarsa\n/myorders - Ajajawwan koo",
-        "help_admin": "\n\n<b>Admin</b>\n/orders - Ajaja dhiyoo 5\n/addproduct - Oomisha dabali\n/editproduct &lt;id&gt; - Oomisha gulaali\n/products - Oomisha hunda\n/delproduct &lt;id&gt; - Oomisha haqi\n/setstock &lt;id&gt; &lt;lakk&gt; - Kuusaa jijjiiri\n/broadcast &lt;ergaa&gt; - Ergaa hundaaf\n/stats - Istaatiksii\n/refresh - Oomisha haaromsi",
+        "help_admin": "\n\n<b>Admin</b>\n/orders - Ajaja dhiyoo 5\n/addproduct - Oomisha dabali\n/editproduct &lt;id&gt; - Oomisha gulaali\n/products - Oomisha hunda\n/delproduct &lt;id&gt; - Oomisha haqi\n/setstock &lt;id&gt; &lt;lakk&gt; - Kuusaa jijjiiri\n/adddriver &lt;id&gt; &lt;maqaa&gt; &lt;bilbila&gt; - Driver dabali\n/drivers - Driver hunda\n/broadcast &lt;ergaa&gt; - Ergaa hundaaf\n/stats - Istaatiksii\n/refresh - Oomisha haaromsi",
         "pay_shot": "Suuraa kaffaltii (screenshot) ergi.",
         "pay_ok": "Kaffaltiin mirkanaa'eera. Galatoomaa!",
         "pay_bad": "Kaffaltiin hin mirkanoofne. Maaloo suuqii qunnamaa.",
@@ -664,7 +780,7 @@ L = {
         "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
         "start": "እንኳን ደህና መጡ <b>{name}</b>! በ <b>{shop}</b> ምርት ይምረጡ እና ይዘዙ።",
         "help": "/start - ሱቁን ክፈት\n/help - እገዛ\n/myorders - ትዕዛዞቼ",
-        "help_admin": "\n\n<b>አስተዳዳሪ</b>\n/orders - የቅርብ 5 ትዕዛዞች\n/addproduct - ምርት ጨምር\n/editproduct &lt;id&gt; - ምርት አስተካክል\n/products - ሁሉም ምርቶች\n/delproduct &lt;id&gt; - ምርት ሰርዝ\n/setstock &lt;id&gt; &lt;ቁጥር&gt; - ክምችት ቀይር\n/broadcast &lt;መልእክት&gt; - ለሁሉም ላክ\n/stats - ስታቲስቲክስ\n/refresh - ምርቶችን አድስ",
+        "help_admin": "\n\n<b>አስተዳዳሪ</b>\n/orders - የቅርብ 5 ትዕዛዞች\n/addproduct - ምርት ጨምር\n/editproduct &lt;id&gt; - ምርት አስተካክል\n/products - ሁሉም ምርቶች\n/delproduct &lt;id&gt; - ምርት ሰርዝ\n/setstock &lt;id&gt; &lt;ቁጥር&gt; - ክምችት ቀይር\n/adddriver &lt;id&gt; &lt;ስም&gt; &lt;ስልክ&gt; - ሹፌር ጨምር\n/drivers - ሁሉም ሹፌሮች\n/broadcast &lt;መልእክት&gt; - ለሁሉም ላክ\n/stats - ስታቲስቲክስ\n/refresh - ምርቶችን አድስ",
         "pay_shot": "የክፍያ ስክሪንሾት ይላኩ።",
         "pay_ok": "ክፍያው ተረጋግጧል። እናመሰግናለን!",
         "pay_bad": "ክፍያው አልተረጋገጠም። እባክዎ ሱቁን ያነጋግሩ።",
@@ -684,7 +800,7 @@ L = {
             "\U0001F447 Tap <b>Open Shop</b> below to get started!"
         ),
         "help": "/start - Open shop\n/help - Help\n/myorders - My orders",
-        "help_admin": "\n\n<b>Admin</b>\n/orders - Last 5 orders\n/addproduct - Add a product\n/editproduct &lt;id&gt; - Edit product\n/products - List products\n/delproduct &lt;id&gt; - Delete product\n/setstock &lt;id&gt; &lt;n&gt; - Set stock\n/broadcast &lt;msg&gt; - Message all users\n/stats - Statistics\n/refresh - Refresh products",
+        "help_admin": "\n\n<b>Admin</b>\n/orders - Last 5 orders\n/addproduct - Add a product\n/editproduct &lt;id&gt; - Edit product\n/products - List products\n/delproduct &lt;id&gt; - Delete product\n/setstock &lt;id&gt; &lt;n&gt; - Set stock\n/adddriver &lt;id&gt; &lt;name&gt; &lt;phone&gt; - Add driver\n/drivers - List drivers\n/broadcast &lt;msg&gt; - Message all users\n/stats - Statistics\n/refresh - Refresh products",
         "pay_shot": "Send a screenshot of your payment.",
         "pay_ok": "Payment confirmed. Thank you!",
         "pay_bad": "Payment not confirmed. Please contact the shop.",
@@ -715,6 +831,10 @@ class EditProductForm(StatesGroup):
     value = State()
 
 
+class DeliveryPinForm(StatesGroup):
+    pin = State()
+
+
 def esc(s) -> str:
     return html.escape(str(s), quote=True)
 
@@ -736,11 +856,40 @@ def webapp_kb() -> InlineKeyboardMarkup | None:
 
 
 def admin_kb(order_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=tr("ok") + " Confirm", callback_data=f"o:confirmed:{order_id}"),
+            InlineKeyboardButton(text=tr("ship") + " Ship", callback_data=f"o:shipped:{order_id}"),
+            InlineKeyboardButton(text=tr("bad") + " Cancel", callback_data=f"o:cancelled:{order_id}"),
+        ],
+        [
+            InlineKeyboardButton(text="\U0001F464 Assign Driver", callback_data=f"o:assign:{order_id}"),
+        ],
+    ])
+
+
+def driver_kb(driver_id: str, active: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=tr("ok") + " Mirkaneessi", callback_data=f"o:confirmed:{order_id}"),
-        InlineKeyboardButton(text=tr("ship") + " Ergameera", callback_data=f"o:shipped:{order_id}"),
-        InlineKeyboardButton(text=tr("bad") + " Haqi", callback_data=f"o:cancelled:{order_id}"),
+        InlineKeyboardButton(text="Deactivate" if active else "Activate", callback_data=f"d:toggle:{driver_id}"),
+        InlineKeyboardButton(text="Delete", callback_data=f"d:del:{driver_id}"),
     ]])
+
+
+def driver_order_kb(order_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="\u2705 Confirm Delivery (Enter PIN)", callback_data=f"drv:pin:{order_id}"),
+    ]])
+
+
+def _format_driver_order(d: dict) -> str:
+    return (
+        f"\U0001F69A <b>Delivery #{esc(d.get('order_id', ''))}</b>\n\n"
+        f"{esc(d.get('items', ''))}\n"
+        f"<b>Total: {money(float(d.get('total', 0) or 0))}</b>\n\n"
+        f"\U0001F464 {esc(d.get('name', ''))}\n"
+        f"\U0001F4DE {esc(d.get('phone', ''))}\n"
+        f"\U0001F4CD {esc(d.get('address', ''))}"
+    )
 
 
 def product_kb(pid: str, active: bool) -> InlineKeyboardMarkup:
@@ -1218,12 +1367,110 @@ async def cmd_setstock(m: Message, command: CommandObject):
     await m.answer(f"Stock updated: {esc(pid)} = {stock}")
 
 
+@router.message(Command("myid"))
+async def cmd_myid(m: Message):
+    await m.answer(f"Your Telegram ID: <code>{m.from_user.id}</code>")
+
+
+@router.message(Command("adddriver"), _admin_filter())
+async def cmd_adddriver(m: Message, command: CommandObject):
+    parts = (command.args or "").strip().split(maxsplit=2)
+    if len(parts) < 3 or not parts[0].lstrip("-").isdigit():
+        return await m.answer("Usage: /adddriver <telegram_id> <name> <phone>\n(Driver can get their ID via /myid)")
+    did, name, phone = parts[0], parts[1], parts[2]
+    try:
+        await asyncio.to_thread(_add_driver_sync, did, name, phone)
+    except Exception:
+        log.exception("adddriver failed")
+        return await m.answer("Failed to save driver.")
+    await m.answer(f"Driver saved: <b>{esc(name)}</b> (<code>{esc(did)}</code>, {esc(phone)})")
+    try:
+        await bot.send_message(int(did), "You have been registered as a delivery driver! Send /driver anytime to see your assigned deliveries.")
+    except Exception:
+        pass
+
+
+@router.message(Command("drivers"), _admin_filter())
+async def cmd_drivers(m: Message):
+    try:
+        rows = await asyncio.to_thread(_list_drivers_sync, False)
+    except Exception:
+        log.exception("list drivers failed")
+        return await m.answer("Could not load drivers.")
+    if not rows:
+        return await m.answer("No drivers registered. Add one with:\n/adddriver <telegram_id> <name> <phone>")
+    for d in rows[:30]:
+        active = bool(d.get("active", True))
+        did = str(d.get("driver_id", ""))
+        txt = f"\U0001F69A <b>{esc(d.get('name',''))}</b> (<code>{esc(did)}</code>)\n\U0001F4DE {esc(d.get('phone',''))} | {'active' if active else 'unactive'}"
+        await m.answer(txt, reply_markup=driver_kb(did, active))
+
+
+@router.message(Command("driver"))
+@router.message(Command("mydeliveries"))
+async def cmd_driver(m: Message):
+    did = str(m.from_user.id)
+    try:
+        drv = await asyncio.to_thread(_get_driver_sync, did)
+    except Exception:
+        return await m.answer("Could not check driver status.")
+    if not drv or not bool(drv.get("active", True)):
+        return await m.answer(f"You are not an active driver. Your ID is <code>{esc(did)}</code> — share it with the shop admin.")
+    rows = await asyncio.to_thread(_driver_orders_sync, did)
+    if not rows:
+        return await m.answer("No active deliveries assigned to you right now.")
+    for r in rows:
+        d = _order_row_to_dict(r)
+        await m.answer(_format_driver_order(d), reply_markup=driver_order_kb(d.get("order_id", "")))
+
+
+@router.message(DeliveryPinForm.pin)
+async def drv_enter_pin(m: Message, state: FSMContext):
+    data = await state.get_data()
+    order_id = data.get("order_id", "")
+    pin = (m.text or "").strip()
+    if not pin.isdigit() or len(pin) != 4:
+        return await m.answer("Enter the 4-digit PIN from the customer (or /cancel):")
+    try:
+        ok, order = await asyncio.to_thread(_verify_delivery_pin_sync, order_id, str(m.from_user.id), pin)
+    except Exception:
+        log.exception("verify pin failed")
+        await state.clear()
+        return await m.answer("Failed to verify PIN.")
+    if not ok:
+        return await m.answer("Wrong PIN (or order not assigned to you). Ask the customer and try again, or /cancel:")
+    await state.clear()
+    await m.answer(f"\u2705 Delivery confirmed for <b>#{esc(order_id)}</b>!")
+    if order:
+        try:
+            await bot.send_message(int(order.get("user_id")), f"#{esc(order_id)}\n\u2705 Your order has been delivered! Thank you.")
+        except Exception:
+            pass
+        for admin in ADMIN_IDS:
+            try:
+                await bot.send_message(int(admin), f"\u2705 Order <b>#{esc(order_id)}</b> delivered and verified with PIN.")
+            except Exception:
+                pass
+
+
 # --- Callbacks ---
 @router.callback_query(F.data.startswith("o:"))
 async def cb_status(c: CallbackQuery):
     if not is_admin(c.from_user.id):
         return await c.answer("Not allowed", show_alert=True)
-    _, status, order_id = c.data.split(":", 2)
+    _, action, order_id = c.data.split(":", 2)
+    if action == "assign":
+        drivers = await asyncio.to_thread(_list_drivers_sync, True)
+        if not drivers:
+            return await c.answer("No active drivers. Add one with /adddriver", show_alert=True)
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"\U0001F69A {d['name']} ({d['phone']})", callback_data=f"assign:{order_id}:{d['driver_id']}")]
+            for d in drivers[:10]
+        ])
+        await c.answer()
+        return await c.message.answer(f"Select driver for <b>#{esc(order_id)}</b>:", reply_markup=kb)
+
+    status = action
     if status not in STATUS_MSG:
         return await c.answer("Bad status", show_alert=True)
     try:
@@ -1234,8 +1481,13 @@ async def cb_status(c: CallbackQuery):
     if not row:
         return await c.answer("Order not found", show_alert=True)
     d = _order_row_to_dict(row)
+    extra_cust = ""
+    if status == "shipped":
+        pin = str(d.get("delivery_pin", "")).strip() or f"{random.randint(1000, 9999)}"
+        await asyncio.to_thread(_set_order_pin_sync, order_id, pin)
+        extra_cust = f"\n\n\U0001F510 Delivery PIN: <b>{pin}</b>\nGive this code to the driver when your order arrives."
     try:
-        await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n{STATUS_MSG[status]}")
+        await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n{STATUS_MSG[status]}{extra_cust}")
     except Exception:
         log.warning("could not notify customer")
     await c.answer(f"Status: {status}")
@@ -1243,6 +1495,63 @@ async def cb_status(c: CallbackQuery):
         await c.message.edit_text(f"{c.message.html_text}\n\n<i>-> {esc(status)}</i>", reply_markup=admin_kb(order_id))
     except Exception:
         pass
+
+
+@router.callback_query(F.data.startswith("assign:"))
+async def cb_assign(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Not allowed", show_alert=True)
+    _, order_id, driver_id = c.data.split(":", 2)
+    row = await asyncio.to_thread(_assign_driver_sync, order_id, driver_id)
+    if not row:
+        return await c.answer("Order not found", show_alert=True)
+    d = _order_row_to_dict(row)
+    if not str(d.get("delivery_pin", "")).strip():
+        pin = f"{random.randint(1000, 9999)}"
+        await asyncio.to_thread(_set_order_pin_sync, order_id, pin)
+        try:
+            await bot.send_message(int(d.get("user_id")), f"#{esc(order_id)}\n\U0001F69A Driver assigned!\n\U0001F510 Delivery PIN: <b>{pin}</b>\nGive this code to the driver when your order arrives.")
+        except Exception:
+            pass
+    drv = await asyncio.to_thread(_get_driver_sync, driver_id)
+    try:
+        await bot.send_message(int(driver_id), _format_driver_order(d), reply_markup=driver_order_kb(order_id))
+    except Exception:
+        return await c.answer("Assigned, but could not DM driver (ask driver to /start bot)", show_alert=True)
+    await c.answer("Driver assigned")
+    try:
+        await c.message.edit_text(f"Assigned <b>#{esc(order_id)}</b> to <b>{esc(drv['name'] if drv else driver_id)}</b>.")
+    except Exception:
+        pass
+
+
+@router.callback_query(F.data.startswith("d:"))
+async def cb_driver_admin(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Not allowed", show_alert=True)
+    _, action, did = c.data.split(":", 2)
+    try:
+        if action == "toggle":
+            new_active = await asyncio.to_thread(_toggle_driver_sync, did)
+            await c.answer("Active" if new_active else "Unactive")
+            await c.message.edit_reply_markup(reply_markup=driver_kb(did, new_active))
+        elif action == "del":
+            await asyncio.to_thread(_delete_driver_sync, did)
+            await c.answer("Deleted")
+            await c.message.edit_text(f"Deleted driver {esc(did)}")
+    except Exception:
+        log.exception("driver admin action failed")
+        await c.answer("Failed", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("drv:"))
+async def cb_driver_pin(c: CallbackQuery, state: FSMContext):
+    _, action, order_id = c.data.split(":", 2)
+    if action == "pin":
+        await state.set_state(DeliveryPinForm.pin)
+        await state.update_data(order_id=order_id)
+        await c.answer()
+        await c.message.answer(f"Enter the 4-digit PIN from customer for <b>#{esc(order_id)}</b> (or /cancel):")
 
 
 @router.callback_query(F.data.startswith("pay:"))
