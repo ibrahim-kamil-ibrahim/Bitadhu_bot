@@ -304,7 +304,7 @@ async function fillGpsAddress(silent){
   if(!navigator.geolocation){ if(!silent&&err) err.textContent="Location not supported"; return; }
   if(btn){ btn.disabled=true; btn.textContent=t("locating"); }
   if(err) err.textContent="";
-  navigator.geolocation.getCurrentPosition(async pos=>{
+  const onPos=async pos=>{
     const lat=pos.coords.latitude.toFixed(6), lng=pos.coords.longitude.toFixed(6);
     const mapsUrl=`https://maps.google.com/?q=${lat},${lng}`;
     let label="";
@@ -316,10 +316,14 @@ async function fillGpsAddress(silent){
     }catch(_){}
     inp.value=label?`${label} (${mapsUrl})`:mapsUrl;
     if(btn){ btn.disabled=false; btn.textContent=t("useGps"); }
-  },e=>{
+  };
+  const onFail=e=>{
     if(btn){ btn.disabled=false; btn.textContent=t("useGps"); }
-    if(!silent&&err) err.textContent=e.message||t("errAddr");
-  },{enableHighAccuracy:true,timeout:10000});
+    if(!silent&&err) err.textContent="Location unavailable — please type your address.";
+  };
+  navigator.geolocation.getCurrentPosition(onPos,()=>{
+    navigator.geolocation.getCurrentPosition(onPos,onFail,{enableHighAccuracy:false,timeout:15000,maximumAge:300000});
+  },{enableHighAccuracy:true,timeout:6000,maximumAge:60000});
 }
 
 function fillTgPhone(){
