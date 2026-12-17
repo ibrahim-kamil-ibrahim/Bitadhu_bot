@@ -426,6 +426,30 @@ def _delete_product_sync(pid: str):
         conn.commit()
 
 
+def _get_product_sync(pid: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id,name,category,price,image,description,stock,active FROM products WHERE id=%s", (str(pid),))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+
+_EDITABLE_PRODUCT_FIELDS = {"name", "category", "price", "image", "description", "stock", "active"}
+
+
+def _update_product_field_sync(pid: str, field: str, value) -> dict:
+    if field not in _EDITABLE_PRODUCT_FIELDS:
+        raise ValueError(f"invalid field {field}")
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"UPDATE products SET {field}=%s WHERE id=%s RETURNING *", (value, str(pid)))
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError(f"unknown product {pid}")
+        conn.commit()
+    return dict(row)
+
+
 class SlidingWindowRateLimiter:
     def __init__(self, limit: int, window: int):
         self.limit = limit
@@ -624,7 +648,7 @@ L = {
         "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
         "start": "Baga nagaan dhufte, <b>{name}</b>! <b>{shop}</b> keessatti oomisha filadhuu fi ajajuu dandeessa.",
         "help": "/start - Dukaana banuu\n/help - Gargaarsa\n/myorders - Ajajawwan koo",
-        "help_admin": "\n\n<b>Admin</b>\n/orders - Ajaja dhiyoo 5\n/addproduct - Oomisha dabali\n/products - Oomisha hunda\n/delproduct &lt;id&gt; - Oomisha haqi\n/setstock &lt;id&gt; &lt;lakk&gt; - Kuusaa jijjiiri\n/broadcast &lt;ergaa&gt; - Ergaa hundaaf\n/stats - Istaatiksii\n/refresh - Oomisha haaromsi",
+        "help_admin": "\n\n<b>Admin</b>\n/orders - Ajaja dhiyoo 5\n/addproduct - Oomisha dabali\n/editproduct &lt;id&gt; - Oomisha gulaali\n/products - Oomisha hunda\n/delproduct &lt;id&gt; - Oomisha haqi\n/setstock &lt;id&gt; &lt;lakk&gt; - Kuusaa jijjiiri\n/broadcast &lt;ergaa&gt; - Ergaa hundaaf\n/stats - Istaatiksii\n/refresh - Oomisha haaromsi",
         "pay_shot": "Suuraa kaffaltii (screenshot) ergi.",
         "pay_ok": "Kaffaltiin mirkanaa'eera. Galatoomaa!",
         "pay_bad": "Kaffaltiin hin mirkanoofne. Maaloo suuqii qunnamaa.",
@@ -637,7 +661,7 @@ L = {
         "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
         "start": "እንኳን ደህና መጡ <b>{name}</b>! በ <b>{shop}</b> ምርት ይምረጡ እና ይዘዙ።",
         "help": "/start - ሱቁን ክፈት\n/help - እገዛ\n/myorders - ትዕዛዞቼ",
-        "help_admin": "\n\n<b>አስተዳዳሪ</b>\n/orders - የቅርብ 5 ትዕዛዞች\n/addproduct - ምርት ጨምር\n/products - ሁሉም ምርቶች\n/delproduct &lt;id&gt; - ምርት ሰርዝ\n/setstock &lt;id&gt; &lt;ቁጥር&gt; - ክምችት ቀይር\n/broadcast &lt;መልእክት&gt; - ለሁሉም ላክ\n/stats - ስታቲስቲክስ\n/refresh - ምርቶችን አድስ",
+        "help_admin": "\n\n<b>አስተዳዳሪ</b>\n/orders - የቅርብ 5 ትዕዛዞች\n/addproduct - ምርት ጨምር\n/editproduct &lt;id&gt; - ምርት አስተካክል\n/products - ሁሉም ምርቶች\n/delproduct &lt;id&gt; - ምርት ሰርዝ\n/setstock &lt;id&gt; &lt;ቁጥር&gt; - ክምችት ቀይር\n/broadcast &lt;መልእክት&gt; - ለሁሉም ላክ\n/stats - ስታቲስቲክስ\n/refresh - ምርቶችን አድስ",
         "pay_shot": "የክፍያ ስክሪንሾት ይላኩ።",
         "pay_ok": "ክፍያው ተረጋግጧል። እናመሰግናለን!",
         "pay_bad": "ክፍያው አልተረጋገጠም። እባክዎ ሱቁን ያነጋግሩ።",
@@ -650,7 +674,7 @@ L = {
         "ok": "\u2705", "ship": "\U0001F69A", "bad": "\u274C",
         "start": "Welcome, <b>{name}</b>! Browse and order from <b>{shop}</b>.",
         "help": "/start - Open shop\n/help - Help\n/myorders - My orders",
-        "help_admin": "\n\n<b>Admin</b>\n/orders - Last 5 orders\n/addproduct - Add a product\n/products - List products\n/delproduct &lt;id&gt; - Delete product\n/setstock &lt;id&gt; &lt;n&gt; - Set stock\n/broadcast &lt;msg&gt; - Message all users\n/stats - Statistics\n/refresh - Refresh products",
+        "help_admin": "\n\n<b>Admin</b>\n/orders - Last 5 orders\n/addproduct - Add a product\n/editproduct &lt;id&gt; - Edit product\n/products - List products\n/delproduct &lt;id&gt; - Delete product\n/setstock &lt;id&gt; &lt;n&gt; - Set stock\n/broadcast &lt;msg&gt; - Message all users\n/stats - Statistics\n/refresh - Refresh products",
         "pay_shot": "Send a screenshot of your payment.",
         "pay_ok": "Payment confirmed. Thank you!",
         "pay_bad": "Payment not confirmed. Please contact the shop.",
@@ -677,6 +701,10 @@ class ProductForm(StatesGroup):
     stock = State()
 
 
+class EditProductForm(StatesGroup):
+    value = State()
+
+
 def esc(s) -> str:
     return html.escape(str(s), quote=True)
 
@@ -701,12 +729,48 @@ def admin_kb(order_id: str) -> InlineKeyboardMarkup:
 
 
 def product_kb(pid: str, active: bool) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=tr("unhide") if not active else tr("toggle"),
-                             callback_data=f"p:toggle:{pid}"),
-        InlineKeyboardButton(text=tr("set_stock"), callback_data=f"p:stock:{pid}"),
-        InlineKeyboardButton(text=tr("del"), callback_data=f"p:del:{pid}"),
-    ]])
+    toggle_label = "Deactivate" if active else "Activate"
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="Edit", callback_data=f"p:edit:{pid}"),
+            InlineKeyboardButton(text=toggle_label, callback_data=f"p:toggle:{pid}"),
+        ],
+        [
+            InlineKeyboardButton(text=tr("set_stock"), callback_data=f"p:stock:{pid}"),
+            InlineKeyboardButton(text=tr("del"), callback_data=f"p:del:{pid}"),
+        ],
+    ])
+
+
+def edit_product_kb(pid: str, active: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="Name", callback_data=f"e:name:{pid}"),
+            InlineKeyboardButton(text="Category", callback_data=f"e:category:{pid}"),
+            InlineKeyboardButton(text="Price", callback_data=f"e:price:{pid}"),
+        ],
+        [
+            InlineKeyboardButton(text="Photo", callback_data=f"e:image:{pid}"),
+            InlineKeyboardButton(text="Description", callback_data=f"e:description:{pid}"),
+            InlineKeyboardButton(text="Stock", callback_data=f"e:stock:{pid}"),
+        ],
+        [
+            InlineKeyboardButton(text="Set Unactive" if active else "Set Active", callback_data=f"e:active:{pid}"),
+            InlineKeyboardButton(text="Done", callback_data=f"e:done:{pid}"),
+        ],
+    ])
+
+
+def _format_product_card(p: dict) -> str:
+    active = bool(p.get("active", True))
+    stock = p.get("stock")
+    stock_txt = "unlimited" if stock is None or str(stock).strip() == "" else str(stock)
+    status_txt = "active" if active else "unactive"
+    return (
+        f"<b>{esc(p.get('name', ''))}</b> (<code>{esc(p.get('id', ''))}</code>)\n"
+        f"Category: {esc(p.get('category', ''))} | {money(float(p.get('price', 0) or 0))}\n"
+        f"Stock: {esc(stock_txt)} | Status: <b>{status_txt}</b>"
+    )
 
 
 def pay_kb(order_id: str) -> InlineKeyboardMarkup:
@@ -991,6 +1055,83 @@ async def addp_stock(m: Message, state: FSMContext):
     await m.answer(f"Product added. id={pid}")
 
 
+@router.message(Command("editproduct"), _admin_filter())
+async def cmd_editproduct(m: Message, command: CommandObject):
+    pid = (command.args or "").strip()
+    if not pid:
+        return await m.answer("Usage: /editproduct <product_id>")
+    try:
+        p = await asyncio.to_thread(_get_product_sync, pid)
+    except Exception:
+        log.exception("editproduct load failed")
+        return await m.answer("Could not load product.")
+    if not p:
+        return await m.answer(f"Product not found: {esc(pid)}")
+    active = bool(p.get("active", True))
+    await m.answer(_format_product_card(p), reply_markup=edit_product_kb(pid, active))
+
+
+_EDIT_PROMPTS = {
+    "name": "Send the new product name (or /cancel):",
+    "category": "Send the new category (or /cancel):",
+    "price": "Send the new price (number, or /cancel):",
+    "image": "Send the new photo or image URL (or '-' to clear, /cancel to abort):",
+    "description": "Send the new description (or '-' to clear, /cancel to abort):",
+    "stock": "Send the new stock (whole number, or '-' for unlimited, /cancel to abort):",
+}
+
+
+@router.message(EditProductForm.value, _admin_filter())
+async def editp_value(m: Message, state: FSMContext):
+    data = await state.get_data()
+    pid = data.get("pid", "")
+    field = data.get("field", "")
+    if field == "price":
+        try:
+            val = float((m.text or "").replace(",", "").strip())
+            if val < 0:
+                raise ValueError
+        except ValueError:
+            return await m.answer("Enter a valid non-negative number for price.")
+    elif field == "stock":
+        raw = (m.text or "").strip()
+        if raw == "-":
+            val = None
+        elif raw.isdigit():
+            val = int(raw)
+        else:
+            return await m.answer("Enter a whole number for stock, or '-' for unlimited.")
+    elif field == "image":
+        if m.photo:
+            val = m.photo[-1].file_id
+        else:
+            txt = (m.text or "").strip()
+            val = "" if txt == "-" else txt
+    elif field == "description":
+        txt = (m.text or "").strip()
+        val = "" if txt == "-" else txt
+    elif field in ("name", "category"):
+        val = (m.text or "").strip()
+        if not val:
+            return await m.answer(f"Please send a non-empty {field}.")
+    else:
+        await state.clear()
+        return await m.answer("Unknown edit field.")
+
+    try:
+        p = await asyncio.to_thread(_update_product_field_sync, pid, field, val)
+        invalidate_product_cache()
+    except Exception:
+        log.exception("edit product failed")
+        await state.clear()
+        return await m.answer("Failed to update product.")
+    await state.clear()
+    await m.answer(
+        f"Updated <b>{esc(field)}</b>.\n\n{_format_product_card(p)}",
+        reply_markup=edit_product_kb(pid, bool(p.get("active", True))),
+    )
+
+
 @router.message(Command("products"), _admin_filter())
 async def cmd_products(m: Message):
     try:
@@ -1104,11 +1245,21 @@ async def cb_product(c: CallbackQuery):
         if action == "toggle":
             new_active = await asyncio.to_thread(_toggle_product_sync, pid)
             invalidate_product_cache()
-            await c.answer("Active" if new_active else "Hidden")
+            await c.answer("Active" if new_active else "Unactive")
+            p = await asyncio.to_thread(_get_product_sync, pid)
             try:
-                await c.message.edit_reply_markup(reply_markup=product_kb(pid, new_active))
+                if p:
+                    await c.message.edit_text(_format_product_card(p), reply_markup=product_kb(pid, new_active))
+                else:
+                    await c.message.edit_reply_markup(reply_markup=product_kb(pid, new_active))
             except Exception:
                 pass
+        elif action == "edit":
+            p = await asyncio.to_thread(_get_product_sync, pid)
+            if not p:
+                return await c.answer("Product not found", show_alert=True)
+            await c.answer()
+            await c.message.edit_text(_format_product_card(p), reply_markup=edit_product_kb(pid, bool(p.get("active", True))))
         elif action == "del":
             await asyncio.to_thread(_delete_product_sync, pid)
             invalidate_product_cache()
@@ -1124,6 +1275,47 @@ async def cb_product(c: CallbackQuery):
             await c.answer("Unknown")
     except Exception:
         log.exception("product action failed")
+        await c.answer("Failed", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("e:"))
+async def cb_edit_product(c: CallbackQuery, state: FSMContext):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Not allowed", show_alert=True)
+    parts = c.data.split(":", 2)
+    field = parts[1] if len(parts) > 1 else ""
+    pid = parts[2] if len(parts) > 2 else ""
+    try:
+        if field == "done":
+            await state.clear()
+            p = await asyncio.to_thread(_get_product_sync, pid)
+            await c.answer("Done")
+            try:
+                if p:
+                    await c.message.edit_text(_format_product_card(p), reply_markup=product_kb(pid, bool(p.get("active", True))))
+                else:
+                    await c.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+        elif field == "active":
+            new_active = await asyncio.to_thread(_toggle_product_sync, pid)
+            invalidate_product_cache()
+            p = await asyncio.to_thread(_get_product_sync, pid)
+            await c.answer("Active" if new_active else "Unactive")
+            try:
+                if p:
+                    await c.message.edit_text(_format_product_card(p), reply_markup=edit_product_kb(pid, new_active))
+            except Exception:
+                pass
+        elif field in _EDIT_PROMPTS:
+            await state.set_state(EditProductForm.value)
+            await state.update_data(pid=pid, field=field)
+            await c.answer()
+            await c.message.answer(_EDIT_PROMPTS[field])
+        else:
+            await c.answer("Unknown")
+    except Exception:
+        log.exception("edit product callback failed")
         await c.answer("Failed", show_alert=True)
 
 

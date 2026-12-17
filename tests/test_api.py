@@ -210,3 +210,25 @@ def test_image_proxy(client, monkeypatch):
     bad = client.get("/api/image/bad")
     assert bad.status_code == 400
 
+
+def test_product_crud_keyboards_and_card():
+    p = {"id": "123", "name": "Buna", "category": "Drink", "price": 75.0, "stock": 10, "active": True}
+    card = main._format_product_card(p)
+    assert "Buna" in card
+    assert "active" in card
+
+    kb = main.product_kb("123", True)
+    callbacks = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert "p:edit:123" in callbacks
+    assert "p:toggle:123" in callbacks
+    assert "p:stock:123" in callbacks
+    assert "p:del:123" in callbacks
+
+    ekb = main.edit_product_kb("123", False)
+    ecallbacks = [btn.callback_data for row in ekb.inline_keyboard for btn in row]
+    assert "e:name:123" in ecallbacks
+    assert "e:price:123" in ecallbacks
+    assert "e:active:123" in ecallbacks
+    assert "e:done:123" in ecallbacks
+
+
