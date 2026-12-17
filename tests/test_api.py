@@ -10,8 +10,7 @@ from fastapi.testclient import TestClient
 
 # Minimal env before importing app (token must look valid to aiogram)
 os.environ.setdefault("BOT_TOKEN", "123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd")
-os.environ.setdefault("SHEET_ID", "sheet")
-os.environ.setdefault("GOOGLE_CREDS_JSON", "{}")
+os.environ.setdefault("DATABASE_URL", "")
 os.environ.setdefault("ADMIN_IDS", "111")
 os.environ.setdefault("WEBHOOK_SECRET", "test-secret")
 os.environ.setdefault("PUBLIC_URL", "")  # no webhook registration on startup
@@ -35,6 +34,7 @@ def _isolate(monkeypatch):
     monkeypatch.setattr(main, "BOT_TOKEN", "123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd")
     monkeypatch.setattr(main, "WEBHOOK_SECRET", "test-secret")
     monkeypatch.setattr(main, "ADMIN_IDS", {111})
+    monkeypatch.setattr(main, "DATABASE_URL", "")
     monkeypatch.setattr(main, "_product_cache", {"at": 0.0, "data": None})
     main.rate_limiter.hits.clear()
 
@@ -111,7 +111,7 @@ def test_initdata_valid(client, monkeypatch):
     assert data["ok"] is True
     assert data["total"] == 200.0
     # price comes from server catalog (100 * 2)
-    assert recorded["row"][9] == 200.0
+    assert recorded["row"]["total"] == 200.0
     assert recorded["deltas"] == {"1": 2}
 
 
@@ -138,7 +138,7 @@ def test_initdata_expired(client, monkeypatch):
 
 
 def test_price_tampering_ignored(client, monkeypatch):
-    # client tries to send price; server must ignore and use sheet price
+    # client tries to send price; server must ignore and use catalog price
     products = sample_products()
     async def fake_get_products(force=False):
         return products
@@ -157,7 +157,7 @@ def test_price_tampering_ignored(client, monkeypatch):
     r = client.post("/api/orders", json=body)
     assert r.status_code == 200
     assert r.json()["total"] == 100.0
-    assert recorded["row"][9] == 100.0
+    assert recorded["row"]["total"] == 100.0
 
 
 def test_stock_limit(client, monkeypatch):

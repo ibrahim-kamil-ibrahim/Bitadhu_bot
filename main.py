@@ -1,5 +1,5 @@
 """
-Telegram Shop backend: FastAPI + aiogram 3 webhook + Google Sheets.
+Telegram Shop backend: FastAPI + aiogram 3 webhook + PostgreSQL (psycopg).
 Run:  uvicorn main:app --host 0.0.0.0 --port $PORT
 """
 from __future__ import annotations
@@ -14,10 +14,11 @@ import os
 import random
 import time
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timezone
 from urllib.parse import parse_qsl
 
-import gspread
+import psycopg
+from psycopg.rows import dict_row
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -41,8 +42,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "000000000:REPLACE_ME_WITH_REAL_BOT_TOKE
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "")
 PUBLIC_URL = os.environ.get("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
-SHEET_ID = os.environ.get("SHEET_ID", "")
-GOOGLE_CREDS_JSON = os.environ.get("GOOGLE_CREDS_JSON", "{}")
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET") or hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:48]
 USE_POLLING = os.getenv("USE_POLLING", "0") == "1"
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
@@ -64,66 +64,102 @@ router = Router()
 dp.include_router(router)
 
 # --------------------------------------------------------------------------
-# Google Sheets layer (gspread is blocking -> always run in a thread)
+# PostgreSQL layer (blocking psycopg calls -> always run in a thread)
 # --------------------------------------------------------------------------
-PRODUCT_HEADERS = ["id", "name", "category", "price", "image", "description", "stock", "active"]
-ORDER_HEADERS = ["order_id", "created_at", "user_id", "username", "name", "phone",
-                 "address", "note", "items", "total", "status", "payment_status", "payment_photo"]
-USER_HEADERS = ["user_id", "username", "first_name", "joined"]
+PRODUCT_FIELDS = ["id", "name", "category", "price", "image", "description", "stock", "active"]
+ORDER_FIELDS = ["order_id", "created_at", "user_id", "username", "name", "phone",
+                "address", "note", "items", "total", "status", "payment_status", "payment_photo"]
+USER_FIELDS = ["user_id", "username", "first_name", "joined"]
 
-_gc = None
-_sh = None
 _product_cache = {"at": 0.0, "data": None}
 
 
-def _sheet():
-    global _gc, _sh
-    if _sh is None:
-        _gc = gspread.service_account_from_dict(json.loads(GOOGLE_CREDS_JSON))
-        _sh = _gc.open_by_key(SHEET_ID)
-    return _sh
+def _db_conn():
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is not set")
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 
-def _ws(title: str, headers: list[str]):
-    sh = _sheet()
-    try:
-        return sh.worksheet(title)
-    except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=title, rows=1000, cols=len(headers))
-        ws.append_row(headers)
-        return ws
+def init_db_sync() -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS products (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT '',
+                    price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    image TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    stock INTEGER,
+                    active BOOLEAN NOT NULL DEFAULT TRUE
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS orders (
+                    order_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL DEFAULT '',
+                    user_id TEXT NOT NULL DEFAULT '',
+                    username TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL DEFAULT '',
+                    phone TEXT NOT NULL DEFAULT '',
+                    address TEXT NOT NULL DEFAULT '',
+                    note TEXT NOT NULL DEFAULT '',
+                    items TEXT NOT NULL DEFAULT '',
+                    total DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'new',
+                    payment_status TEXT NOT NULL DEFAULT 'pending',
+                    payment_photo TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL DEFAULT '',
+                    first_name TEXT NOT NULL DEFAULT '',
+                    joined TEXT NOT NULL DEFAULT ''
+                )
+            """)
+        conn.commit()
 
 
 def _truthy(v) -> bool:
     return str(v).strip().lower() in {"true", "1", "yes", "eeyyee", "x", "\u2713"}
 
 
+def _row_to_product(r: dict) -> dict:
+    stock = r.get("stock")
+    return {
+        "id": str(r.get("id", "")).strip(),
+        "name": str(r.get("name", "") or "").strip(),
+        "category": str(r.get("category", "") or "").strip() or "Kan biraa",
+        "price": float(r.get("price", 0) or 0),
+        "image": str(r.get("image", "") or "").strip(),
+        "description": str(r.get("description", "") or "").strip(),
+        "stock": int(stock) if stock is not None and str(stock).strip() != "" else None,
+        "active": bool(r.get("active", True)),
+    }
+
+
 def _load_products_sync() -> list[dict]:
-    ws = _ws("Products", PRODUCT_HEADERS)
-    rows = ws.get_all_records()
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id,name,category,price,image,description,stock,active FROM products WHERE active = TRUE ORDER BY id")
+            rows = cur.fetchall()
     out = []
     for r in rows:
-        pid = str(r.get("id", "")).strip()
-        if not pid or not _truthy(r.get("active", "TRUE")):
+        p = _row_to_product(r)
+        if not p["id"] or p["price"] < 0:
             continue
-        try:
-            price = float(str(r.get("price", 0)).replace(",", ""))
-        except (TypeError, ValueError):
-            continue
-        if price < 0:
-            continue
-        stock_raw = str(r.get("stock", "")).strip()
-        out.append({
-            "id": pid,
-            "name": str(r.get("name", "")).strip(),
-            "category": str(r.get("category", "")).strip() or "Kan biraa",
-            "price": price,
-            "image": str(r.get("image", "")).strip(),
-            "description": str(r.get("description", "")).strip(),
-            "stock": int(stock_raw) if stock_raw.isdigit() else None,
-            "active": True,
-        })
+        out.append(p)
     return out
+
+
+def _load_products_sync_all() -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id,name,category,price,image,description,stock,active FROM products ORDER BY id")
+            return [dict(r) for r in cur.fetchall()]
 
 
 async def get_products(force: bool = False) -> list[dict]:
@@ -132,7 +168,7 @@ async def get_products(force: bool = False) -> list[dict]:
     try:
         data = await asyncio.to_thread(_load_products_sync)
     except Exception:
-        log.exception("sheets read failed; using cached products")
+        log.exception("db read failed; using cached products")
         if _product_cache["data"] is not None:
             return _product_cache["data"]
         raise
@@ -190,7 +226,7 @@ class OrderIn(BaseModel):
 
 
 # --------------------------------------------------------------------------
-# Order / stock helpers (all blocking gspread calls run in a thread)
+# Order / stock helpers (blocking DB calls run in a thread)
 # --------------------------------------------------------------------------
 def money(v: float) -> str:
     v = float(v)
@@ -206,95 +242,172 @@ def new_order_id() -> str:
 _order_lock = asyncio.Lock()
 
 
-def _append_order_sync(row: list):
-    _ws("Orders", ORDER_HEADERS).append_row(row, value_input_option="USER_ENTERED")
+def _append_order_sync(row: dict) -> None:
+    cols = ORDER_FIELDS
+    vals = [row.get(c, "") for c in cols]
+    placeholders = ", ".join(["%s"] * len(cols))
+    sql = f"INSERT INTO orders ({', '.join(cols)}) VALUES ({placeholders})"
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, vals)
+        conn.commit()
 
 
-def _delete_order_sync(order_id: str):
-    ws = _ws("Orders", ORDER_HEADERS)
-    cell = ws.find(order_id, in_column=1)
-    if cell:
-        ws.delete_rows(cell.row)
+def _delete_order_sync(order_id: str) -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM orders WHERE order_id = %s", (order_id,))
+        conn.commit()
 
 
 def _find_order_sync(order_id: str):
-    ws = _ws("Orders", ORDER_HEADERS)
-    cell = ws.find(order_id, in_column=1)
-    if not cell:
-        return None
-    return ws.row_values(cell.row)
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM orders WHERE order_id = %s", (order_id,))
+            row = cur.fetchone()
+            return dict(row) if row else None
 
 
 def _set_order_status_sync(order_id: str, status: str):
-    ws = _ws("Orders", ORDER_HEADERS)
-    cell = ws.find(order_id, in_column=1)
-    if not cell:
-        return None
-    ws.update_cell(cell.row, ORDER_HEADERS.index("status") + 1, status)
-    return ws.row_values(cell.row)
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE orders SET status=%s WHERE order_id=%s RETURNING *", (status, order_id))
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row) if row else None
 
 
 def _set_payment_status_sync(order_id: str, status: str):
-    ws = _ws("Orders", ORDER_HEADERS)
-    cell = ws.find(order_id, in_column=1)
-    if not cell:
-        return None
-    ws.update_cell(cell.row, ORDER_HEADERS.index("payment_status") + 1, status)
-    return ws.row_values(cell.row)
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE orders SET payment_status=%s WHERE order_id=%s RETURNING *", (status, order_id))
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row) if row else None
 
 
 def _set_order_photo_sync(order_id: str, file_id: str):
-    ws = _ws("Orders", ORDER_HEADERS)
-    cell = ws.find(order_id, in_column=1)
-    if not cell:
-        return None
-    ws.update_cell(cell.row, ORDER_HEADERS.index("payment_photo") + 1, file_id)
-    return ws.row_values(cell.row)
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE orders SET payment_photo=%s WHERE order_id=%s RETURNING *", (file_id, order_id))
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row) if row else None
 
 
-def _recent_orders_sync(n: int) -> list[list]:
-    ws = _ws("Orders", ORDER_HEADERS)
-    return ws.get_all_values()[1:][-n:]
+def _recent_orders_sync(n: int) -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT %s", (n,))
+            rows = cur.fetchall()
+    # return oldest->newest to preserve existing behavior
+    return [dict(r) for r in reversed(rows)]
 
 
-def _orders_for_user_sync(user_id: str, n: int = 5) -> list[list]:
-    rows = _recent_orders_sync(1000)
-    out = [r for r in rows if len(r) > ORDER_HEADERS.index("user_id")
-           and str(r[ORDER_HEADERS.index("user_id")]).strip() == str(user_id).strip()]
-    return out[-n:]
-
-
-def _add_user_sync(u):
-    ws = _ws("Users", USER_HEADERS)
-    try:
-        if ws.find(str(u.id), in_column=1):
-            return
-    except gspread.exceptions.GSpreadException:
-        log.debug("user lookup failed, will append")
-    ws.append_row([u.id, getattr(u, "username", "") or "", getattr(u, "first_name", "") or "",
-                   datetime.now(UTC).isoformat(timespec="seconds")])
-
-
-def _all_user_ids_sync() -> list[int]:
-    vals = _ws("Users", USER_HEADERS).col_values(1)[1:]
-    return [int(v) for v in vals if str(v).strip().isdigit()]
+def _orders_for_user_sync(user_id: str, n: int = 5) -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM orders WHERE user_id = %s ORDER BY created_at DESC LIMIT %s",
+                (str(user_id), n),
+            )
+            rows = cur.fetchall()
+    return [dict(r) for r in reversed(rows)]
 
 
 def _decrement_stock_sync(deltas: dict[str, int]) -> None:
-    ws = _ws("Products", PRODUCT_HEADERS)
-    for pid, delta in deltas.items():
-        cell = ws.find(pid, in_column=1)
-        if not cell:
-            raise ValueError(f"unknown product {pid}")
-        row = ws.row_values(cell.row)
-        col = {h: i for i, h in enumerate(PRODUCT_HEADERS)}
-        stock_raw = str(row[col["stock"]]).strip()
-        if not stock_raw.isdigit():
-            continue  # unlimited stock
-        current = int(stock_raw)
-        if current < delta:
-            raise ValueError(f"insufficient stock for {pid}")
-        ws.update_cell(cell.row, col["stock"] + 1, current - delta)
+    """Atomically decrement stock. Raises ValueError if insufficient."""
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            for pid, delta in deltas.items():
+                cur.execute("SELECT stock FROM products WHERE id=%s FOR UPDATE", (pid,))
+                row = cur.fetchone()
+                if row is None:
+                    raise ValueError(f"unknown product {pid}")
+                stock = row.get("stock")
+                if stock is None or str(stock).strip() == "":
+                    continue  # unlimited
+                current = int(stock)
+                if current < delta:
+                    raise ValueError(f"insufficient stock for {pid}")
+                cur.execute("UPDATE products SET stock=%s WHERE id=%s", (current - delta, pid))
+        conn.commit()
+
+
+def _add_user_sync(u) -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO users (user_id, username, first_name, joined)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (user_id) DO NOTHING
+                """,
+                (str(u.id), getattr(u, "username", "") or "", getattr(u, "first_name", "") or "",
+                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+        conn.commit()
+
+
+def _all_user_ids_sync() -> list[int]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT user_id FROM users")
+            rows = cur.fetchall()
+    out = []
+    for r in rows:
+        v = str(r.get("user_id", "")).strip()
+        if v.lstrip("-").isdigit():
+            out.append(int(v))
+    return out
+
+
+def _add_product_sync(pid, name, category, price, image, description, stock, active=True):
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO products (id,name,category,price,image,description,stock,active)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (id) DO UPDATE SET
+                  name=EXCLUDED.name, category=EXCLUDED.category, price=EXCLUDED.price,
+                  image=EXCLUDED.image, description=EXCLUDED.description,
+                  stock=EXCLUDED.stock, active=EXCLUDED.active
+                """,
+                (str(pid), name, category, float(price), image or "", description or "", stock, bool(active)),
+            )
+        conn.commit()
+
+
+def _set_product_stock_sync(pid, stock: int):
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE products SET stock=%s WHERE id=%s", (int(stock), str(pid)))
+            if cur.rowcount == 0:
+                raise ValueError(f"unknown product {pid}")
+        conn.commit()
+
+
+def _toggle_product_sync(pid: str) -> bool:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT active FROM products WHERE id=%s", (str(pid),))
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError(f"unknown product {pid}")
+            new_active = not bool(row.get("active"))
+            cur.execute("UPDATE products SET active=%s WHERE id=%s", (new_active, str(pid)))
+        conn.commit()
+    return new_active
+
+
+def _delete_product_sync(pid: str):
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM products WHERE id=%s", (str(pid),))
+            if cur.rowcount == 0:
+                raise ValueError(f"unknown product {pid}")
+        conn.commit()
 
 
 class SlidingWindowRateLimiter:
@@ -323,10 +436,12 @@ def is_admin(user_id) -> bool:
         return False
 
 
-def _order_row_to_dict(row: list) -> dict:
+def _order_row_to_dict(row) -> dict:
+    if isinstance(row, dict):
+        return {k: row.get(k, "") for k in ORDER_FIELDS}
     d = {}
-    for i, h in enumerate(ORDER_HEADERS):
-        if i < len(row):
+    for i, h in enumerate(ORDER_FIELDS):
+        if isinstance(row, (list, tuple)) and i < len(row):
             d[h] = row[i]
     return d
 
@@ -339,6 +454,11 @@ from fastapi.responses import JSONResponse
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if DATABASE_URL:
+        await asyncio.to_thread(init_db_sync)
+        log.info("Database initialized")
+    else:
+        log.warning("DATABASE_URL not set: skipping DB initialization")
     task = None
     if USE_POLLING:
         await bot.delete_webhook(drop_pending_updates=True)
@@ -391,7 +511,7 @@ async def products():
         return await get_products()
     except Exception:
         log.exception("products failed")
-        raise HTTPException(status_code=502, detail="Products unavailable: sheets error")
+        raise HTTPException(status_code=502, detail="Products unavailable: database error")
 
 
 @app.get("/api/my-orders")
@@ -423,12 +543,25 @@ async def create_order(body: OrderIn):
         lines.append({"id": p["id"], "name": p["name"], "qty": it.qty,
                       "price": p["price"], "sub": sub})
 
+    
     order_id = new_order_id()
     c = body.customer
     items_text = "; ".join(f"{l['name']} x{l['qty']}" for l in lines)
-    row = [order_id, datetime.now(UTC).isoformat(timespec="seconds"),
-           uid, user.get("username", "") or "", c.name, c.phone, c.address, c.note,
-           items_text, total, "new", "pending", ""]
+    row = {
+        "order_id": order_id,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "user_id": uid,
+        "username": user.get("username", "") or "",
+        "name": c.name,
+        "phone": c.phone,
+        "address": c.address,
+        "note": c.note,
+        "items": items_text,
+        "total": total,
+        "status": "new",
+        "payment_status": "pending",
+        "payment_photo": "",
+    }
     async with _order_lock:
         await asyncio.to_thread(_append_order_sync, row)
         try:
@@ -541,49 +674,6 @@ def pay_kb(order_id: str) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text=tr("pay_ok"), callback_data=f"pay:ok:{order_id}"),
         InlineKeyboardButton(text=tr("pay_bad"), callback_data=f"pay:bad:{order_id}"),
     ]])
-
-
-# --------------------------------------------------------------------------
-# Product admin helpers (blocking gspread -> thread)
-# --------------------------------------------------------------------------
-def _product_col_index(name: str) -> int:
-    return PRODUCT_HEADERS.index(name)
-
-
-def _add_product_sync(pid, name, category, price, image, description, stock, active=True):
-    ws = _ws("Products", PRODUCT_HEADERS)
-    ws.append_row([pid, name, category, price, image, description,
-                    stock if stock is not None else "", "TRUE" if active else "FALSE"],
-                   value_input_option="USER_ENTERED")
-
-
-def _set_product_stock_sync(pid, stock: int):
-    ws = _ws("Products", PRODUCT_HEADERS)
-    cell = ws.find(pid, in_column=1)
-    if not cell:
-        raise ValueError(f"unknown product {pid}")
-    col = {h: i for i, h in enumerate(PRODUCT_HEADERS)}
-    ws.update_cell(cell.row, col["stock"] + 1, stock)
-
-
-def _toggle_product_sync(pid: str) -> bool:
-    ws = _ws("Products", PRODUCT_HEADERS)
-    cell = ws.find(pid, in_column=1)
-    if not cell:
-        raise ValueError(f"unknown product {pid}")
-    row = ws.row_values(cell.row)
-    col = {h: i for i, h in enumerate(PRODUCT_HEADERS)}
-    new_active = not _truthy(row[col["active"]])
-    ws.update_cell(cell.row, col["active"] + 1, "TRUE" if new_active else "FALSE")
-    return new_active
-
-
-def _delete_product_sync(pid: str):
-    ws = _ws("Products", PRODUCT_HEADERS)
-    cell = ws.find(pid, in_column=1)
-    if not cell:
-        raise ValueError(f"unknown product {pid}")
-    ws.delete_rows(cell.row)
 
 
 # --------------------------------------------------------------------------
@@ -859,11 +949,6 @@ async def addp_stock(m: Message, state: FSMContext):
         log.exception("add product failed")
         return await m.answer("Failed to save product.")
     await m.answer(f"Product added. id={pid}")
-
-
-def _load_products_sync_all() -> list[dict]:
-    ws = _ws("Products", PRODUCT_HEADERS)
-    return ws.get_all_records()
 
 
 @router.message(Command("products"), _admin_filter())
