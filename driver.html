@@ -7,33 +7,37 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root{
-    --bg:var(--tg-theme-bg-color,#0f1512);
-    --card:var(--tg-theme-secondary-bg-color,#18221d);
-    --text:var(--tg-theme-text-color,#eef5f0);
-    --muted:var(--tg-theme-hint-color,#8fa698);
-    --accent:var(--tg-theme-button-color,#34d399);
-    --accent-text:var(--tg-theme-button-text-color,#072216);
-    --line:rgba(255,255,255,.09);
+    --bg:var(--tg-theme-bg-color,#0b110e);
+    --card:var(--tg-theme-secondary-bg-color,#131d18);
+    --text:var(--tg-theme-text-color,#ecf3ef);
+    --muted:var(--tg-theme-hint-color,#8fa59a);
+    --accent:var(--tg-theme-button-color,#10b981);
+    --accent-2:#34d399;
+    --accent-text:var(--tg-theme-button-text-color,#042016);
+    --line:rgba(255,255,255,.08);
+    --shadow:0 6px 24px rgba(0,0,0,.28);
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:32px}
-  header{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 14px}
-  h1{margin:0 0 10px;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:36px;-webkit-font-smoothing:antialiased}
+  header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding:12px 14px}
+  h1{margin:0 0 10px;font-size:19px;font-weight:800;letter-spacing:-.02em;display:flex;justify-content:space-between;align-items:center}
   .tabs{display:flex;gap:8px}
-  .tab{flex:1;padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--muted);font-weight:600;font-size:13px;cursor:pointer;text-align:center}
-  .tab.on{background:var(--accent);color:var(--accent-text);border-color:transparent}
-  main{padding:12px 14px;max-width:600px;margin:0 auto}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .tab{flex:1;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--muted);font-weight:600;font-size:13px;cursor:pointer;text-align:center;transition:.15s ease}
+  .tab.on{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-text);border-color:transparent;font-weight:700;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 28%,transparent)}
+  main{padding:14px;max-width:600px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:15px;margin-bottom:12px;box-shadow:var(--shadow)}
   .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
-  .badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;text-transform:uppercase;background:rgba(168,85,247,.2);color:#c084fc}
-  .badge.delivered{background:rgba(34,197,94,.2);color:#4ade80}
-  .muted{color:var(--muted);font-size:13px}
-  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
-  a.act,button.act{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--text);text-decoration:none;font-size:13px;font-weight:600;cursor:pointer}
+  .badge{font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.03em;background:rgba(168,85,247,.18);color:#c084fc}
+  .badge.delivered{background:rgba(16,185,129,.18);color:#34d399}
+  .muted{color:var(--muted);font-size:13px;line-height:1.45}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+  a.act,button.act{display:flex;align-items:center;justify-content:center;gap:6px;padding:11px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--text);text-decoration:none;font-size:13px;font-weight:700;cursor:pointer;transition:transform .12s ease}
+  a.act:active,button.act:active,.pin-btn:active{transform:scale(.97)}
   .pin-box{display:flex;gap:8px;margin-top:12px}
-  .pin-in{flex:1;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:16px;font-weight:700;letter-spacing:4px;text-align:center}
-  .pin-btn{padding:11px 14px;border:none;border-radius:10px;background:var(--accent);color:var(--accent-text);font-weight:700;font-size:13px;cursor:pointer}
-  .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:9px 16px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
+  .pin-in{flex:1;padding:12px;border-radius:11px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:17px;font-weight:800;letter-spacing:5px;text-align:center}
+  .pin-in:focus{border-color:var(--accent);outline:none}
+  .pin-btn{padding:12px 15px;border:none;border-radius:11px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-text);font-weight:800;font-size:13px;cursor:pointer;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 26%,transparent)}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;border:1px solid rgba(255,255,255,.12);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:.2s;z-index:99}
   .toast.on{opacity:1}
 </style>
 </head>
