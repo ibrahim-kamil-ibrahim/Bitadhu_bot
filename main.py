@@ -8,10 +8,12 @@ import asyncio
 import hashlib
 import hmac
 import html
+import io
 import json
 import logging
 import os
 import random
+import re
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timezone
@@ -33,7 +35,7 @@ from aiogram.types import (
     Update,
     WebAppInfo,
 )
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -127,6 +129,20 @@ def _truthy(v) -> bool:
     return str(v).strip().lower() in {"true", "1", "yes", "eeyyee", "x", "\u2713"}
 
 
+def _format_image_urls(raw: str) -> str:
+    parts = []
+    base = PUBLIC_URL.rstrip("/")
+    for item in (raw or "").split(","):
+        u = item.strip()
+        if not u:
+            continue
+        if u.startswith(("http://", "https://", "/")):
+            parts.append(u)
+        else:
+            parts.append(f"{base}/api/image/{u}" if base else f"/api/image/{u}")
+    return ", ".join(parts)
+
+
 def _row_to_product(r: dict) -> dict:
     stock = r.get("stock")
     return {
@@ -134,7 +150,7 @@ def _row_to_product(r: dict) -> dict:
         "name": str(r.get("name", "") or "").strip(),
         "category": str(r.get("category", "") or "").strip() or "Kan biraa",
         "price": float(r.get("price", 0) or 0),
-        "image": str(r.get("image", "") or "").strip(),
+        "image": _format_image_urls(str(r.get("image", "") or "").strip()),
         "description": str(r.get("description", "") or "").strip(),
         "stock": int(stock) if stock is not None and str(stock).strip() != "" else None,
         "active": bool(r.get("active", True)),
@@ -512,6 +528,30 @@ async def products():
     except Exception:
         log.exception("products failed")
         raise HTTPException(status_code=502, detail="Products unavailable: database error")
+
+
+@app.get("/api/image/{file_id}")
+async def proxy_image(file_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", file_id):
+        raise HTTPException(status_code=400, detail="Invalid file_id")
+    try:
+        tg_file = await bot.get_file(file_id)
+        if not tg_file.file_path:
+            raise HTTPException(status_code=404, detail="Image not found")
+        buf = io.BytesIO()
+        await bot.download_file(tg_file.file_path, destination=buf)
+        ext = tg_file.file_path.rsplit(".", 1)[-1].lower() if "." in tg_file.file_path else ""
+        media = {"png": "image/png", "webp": "image/webp", "gif": "image/gif"}.get(ext, "image/jpeg")
+        return Response(
+            content=buf.getvalue(),
+            media_type=media,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        log.exception("image proxy failed for %s", file_id)
+        raise HTTPException(status_code=404, detail="Image unavailable")
 
 
 @app.get("/api/my-orders")

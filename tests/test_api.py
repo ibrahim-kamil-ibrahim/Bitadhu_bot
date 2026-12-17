@@ -180,3 +180,33 @@ def test_unknown_product(client, monkeypatch):
             "items": [{"id": "999", "qty": 1}]}
     r = client.post("/api/orders", json=body)
     assert r.status_code == 400
+
+
+def test_format_image_urls(monkeypatch):
+    monkeypatch.setattr(main, "PUBLIC_URL", "https://bitadhu-bot.onrender.com")
+    assert main._format_image_urls("AgACAgQAAxkBAA123456") == "https://bitadhu-bot.onrender.com/api/image/AgACAgQAAxkBAA123456"
+    assert main._format_image_urls("https://example.com/a.jpg") == "https://example.com/a.jpg"
+    assert main._format_image_urls("") == ""
+
+
+def test_image_proxy(client, monkeypatch):
+    class FakeFile:
+        file_path = "photos/file_0.jpg"
+
+    async def fake_get_file(file_id):
+        return FakeFile()
+
+    async def fake_download_file(file_path, destination):
+        destination.write(b"fakejpegdata")
+
+    monkeypatch.setattr(main.bot, "get_file", fake_get_file)
+    monkeypatch.setattr(main.bot, "download_file", fake_download_file)
+
+    r = client.get("/api/image/AgACAgQAAxkBAA123456")
+    assert r.status_code == 200
+    assert r.content == b"fakejpegdata"
+    assert r.headers["content-type"].startswith("image/jpeg")
+
+    bad = client.get("/api/image/bad")
+    assert bad.status_code == 400
+
