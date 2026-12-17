@@ -300,28 +300,18 @@ function renderCheckout(){
       <button type="button" class="${deliveryMethod==="pickup"?"primary":"ghost"}" data-dm="pickup" style="flex:1;margin:0;padding:10px">${esc(t("pickup"))}</button>
     </div>
     ${cityHtml}
+    <div class="err" id="eCity"></div>
     <label for="cName">${esc(t("name"))}</label><input class="field" id="cName" autocomplete="name" value="${esc(tgName||saved.name||"")}">
     <div class="err" id="eName"></div>
     <label for="cPhone">${esc(t("phone"))}</label><input class="field" id="cPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="${esc(t("phoneOther"))}" value="${esc(saved.phone||"")}">
     ${tg&&tg.requestContact?`<button type="button" class="ghost" id="useTgPhone" style="margin-top:6px;padding:8px 12px;font-size:13px">${esc(t("useTgPhone"))}</button>`:""}
     <div class="err" id="ePhone"></div>
-    <div id="addrWrap" style="display:${deliveryMethod==="pickup"?"none":"block"}">
-      <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" value="${esc(saved.address||"")}">
-      <div style="display:flex;gap:8px;margin-top:6px">
-        <button type="button" class="ghost" id="useGpsAddr" style="flex:1;margin:0;padding:8px 10px;font-size:13px">${esc(t("useGps"))}</button>
-        <button type="button" class="ghost" id="openMaps" style="margin:0;padding:8px 10px;font-size:13px">${esc(t("openMaps"))}</button>
-      </div>
-      <div class="err" id="eAddr"></div>
-    </div>
     <label for="cNote">${esc(t("note"))}</label><textarea class="field" id="cNote" rows="2"></textarea>
     ${delivFee>0?`<div class="total" style="font-size:14px;font-weight:500;margin-bottom:2px"><span>Delivery (${esc(city.name)})</span><span>${esc(money(delivFee))}</span></div>`:""}
     <div class="total"><span>${esc(t("total"))}</span><span id="coTotal">${esc(money(cartTotal()+delivFee))}</span></div>
     <div class="err" id="eSend"></div>
     <button class="primary" id="submit">${esc(t("send"))}</button>
     <button class="ghost" id="backCart">${esc(t("back"))}</button>`);
-  if(deliveryMethod==="delivery"&&!saved.address&&navigator.permissions&&navigator.geolocation){
-    navigator.permissions.query({name:"geolocation"}).then(p=>{if(p.state==="granted")fillGpsAddress(true)}).catch(()=>{});
-  }
 }
 
 async function setCoordsAddress(lat,lng,approx){
@@ -427,15 +417,20 @@ async function openHistory(){
 const phoneOk = v => { const d=v.replace(/[\s\-()]/g,""); return /^(\+?251|0)?[79]\d{8}$/.test(d) || /^\+\d{8,15}$/.test(d); };
 async function submitOrder(){
   if(S.busy) return;
+  const city=selectedCity();
   const v={
     name:$("cName").value.trim(),
     phone:$("cPhone").value.trim(),
-    address:deliveryMethod==="pickup"?"Pickup at shop":$("cAddr").value.trim(),
+    address:deliveryMethod==="pickup"?"Pickup at shop":(city?city.name:""),
     note:$("cNote").value.trim(),
     delivery_method:deliveryMethod,
     city_id:deliveryMethod==="delivery"&&$("cCity")?$("cCity").value:""
   };
-  const errs={eName:v.name.length<2?t("errName"):"",ePhone:phoneOk(v.phone)?"":t("errPhone"),eAddr:deliveryMethod==="delivery"&&v.address.length<3?t("errAddr"):""};
+  const errs={
+    eName:v.name.length<2?t("errName"):"",
+    ePhone:phoneOk(v.phone)?"":t("errPhone"),
+    eCity:deliveryMethod==="delivery"&&S.cities.length&&!v.city_id?"Select a city":""
+  };
   Object.entries(errs).forEach(([k,m])=>$(k).textContent=m);
   if(Object.values(errs).some(Boolean)) return;
   S.busy=true; $("submit").disabled=true; $("submit").textContent=t("sending"); $("eSend").textContent="";

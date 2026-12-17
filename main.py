@@ -256,7 +256,7 @@ class Item(BaseModel):
 class Customer(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     phone: str = Field(min_length=7, max_length=20)
-    address: str = Field(min_length=3, max_length=200)
+    address: str = Field(default="", max_length=200)
     note: str = Field(default="", max_length=300)
     delivery_method: str = Field(default="delivery", max_length=30)
     city_id: str = Field(default="", max_length=60)
@@ -854,7 +854,8 @@ async def create_order(body: OrderIn):
         total += delivery_fee
         lines.append({"id": "delivery", "name": f"Delivery ({delivery_city})", "qty": 1, "price": delivery_fee, "sub": delivery_fee})
     city_tag = f" - {delivery_city}" if delivery_city else ""
-    addr_display = f"[{dmethod}{city_tag}] {c.address}"
+    extra_addr = f" {c.address}" if c.address and c.address.strip() != delivery_city else ""
+    addr_display = f"[{dmethod}{city_tag}]{extra_addr}"
     items_text = "; ".join(f"{l['name']} x{l['qty']}" for l in lines)
     row = {
         "order_id": order_id,
