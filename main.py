@@ -327,10 +327,13 @@ def _set_order_photo_sync(order_id: str, file_id: str):
     return dict(row) if row else None
 
 
-def _recent_orders_sync(n: int) -> list[dict]:
+def _recent_orders_sync(n: int | None = 20) -> list[dict]:
     with _db_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT %s", (n,))
+            if n is None:
+                cur.execute("SELECT * FROM orders ORDER BY created_at DESC")
+            else:
+                cur.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT %s", (n,))
             rows = cur.fetchall()
     # return oldest->newest to preserve existing behavior
     return [dict(r) for r in reversed(rows)]
@@ -1085,9 +1088,11 @@ def _admin_filter():
 
 
 @router.message(Command("orders"), _admin_filter())
-async def cmd_orders(m: Message):
+async def cmd_orders(m: Message, command: CommandObject):
+    arg = (command.args or "").strip().lower()
+    limit = None if arg == "all" else (int(arg) if arg.isdigit() and int(arg) > 0 else 20)
     try:
-        rows = await asyncio.to_thread(_recent_orders_sync, 5)
+        rows = await asyncio.to_thread(_recent_orders_sync, limit)
     except Exception:
         log.exception("orders failed")
         return await m.answer("Error loading orders.")
@@ -1095,11 +1100,13 @@ async def cmd_orders(m: Message):
         return await m.answer("No orders yet.")
     for r in rows:
         d = _order_row_to_dict(r)
+        drv = f" | driver: {esc(d.get('driver_id',''))}" if d.get("driver_id") else ""
+        addr = f"\n\U0001F4CD {esc(d.get('address',''))}" if d.get("address") else ""
         await m.answer(
-            f"<b>#{esc(d.get('order_id',''))}</b> | {esc(d.get('status',''))} | pay:{esc(d.get('payment_status',''))}\n"
-            f"{esc(d.get('name',''))} {esc(d.get('phone',''))}\n"
+            f"<b>#{esc(d.get('order_id',''))}</b> | {esc(d.get('status',''))} | pay:{esc(d.get('payment_status',''))}{drv}\n"
+            f"\U0001F464 {esc(d.get('name',''))} ({esc(d.get('phone',''))}){addr}\n"
             f"{esc(d.get('items',''))}\n<b>{money(float(d.get('total',0) or 0))}</b>",
-            reply_markup=admin_kb(d.get('order_id','')),
+            reply_markup=admin_kb(d.get("order_id", "")),
         )
 
 
