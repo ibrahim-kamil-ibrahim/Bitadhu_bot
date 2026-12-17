@@ -308,6 +308,14 @@ function renderCheckout(){
     </div>
     ${cityHtml}
     <div class="err" id="eCity"></div>
+    <div id="addrWrap" style="display:${deliveryMethod==="pickup"?"none":"block"}">
+      <label for="cAddr">${esc(t("address"))}</label><input class="field" id="cAddr" autocomplete="street-address" placeholder="Paste Google Maps link or tap button below" value="${esc(saved.address&&saved.address!=="Pickup at shop"?saved.address:"")}">
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button type="button" class="ghost" id="useGpsAddr" style="flex:1;margin:0;padding:9px 10px;font-size:13px">${esc(t("useGps"))}</button>
+        <button type="button" class="ghost" id="openMaps" style="margin:0;padding:9px 10px;font-size:13px">${esc(t("openMaps"))}</button>
+      </div>
+      <div class="err" id="eAddr"></div>
+    </div>
     <label for="cName">${esc(t("name"))}</label><input class="field" id="cName" autocomplete="name" value="${esc(tgName||saved.name||"")}">
     <div class="err" id="eName"></div>
     <label for="cPhone">${esc(t("phone"))}</label><input class="field" id="cPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="${esc(t("phoneOther"))}" value="${esc(saved.phone||"")}">
@@ -319,6 +327,9 @@ function renderCheckout(){
     <div class="err" id="eSend"></div>
     <button class="primary" id="submit">${esc(t("send"))}</button>
     <button class="ghost" id="backCart">${esc(t("back"))}</button>`);
+  if(deliveryMethod==="delivery"&&!saved.address&&navigator.permissions&&navigator.geolocation){
+    navigator.permissions.query({name:"geolocation"}).then(p=>{if(p.state==="granted")fillGpsAddress(true)}).catch(()=>{});
+  }
 }
 
 async function setCoordsAddress(lat,lng,approx){
@@ -428,7 +439,7 @@ async function submitOrder(){
   const v={
     name:$("cName").value.trim(),
     phone:$("cPhone").value.trim(),
-    address:deliveryMethod==="pickup"?"Pickup at shop":(city?city.name:""),
+    address:deliveryMethod==="pickup"?"Pickup at shop":$("cAddr").value.trim(),
     note:$("cNote").value.trim(),
     delivery_method:deliveryMethod,
     city_id:deliveryMethod==="delivery"&&$("cCity")?$("cCity").value:""
@@ -436,7 +447,8 @@ async function submitOrder(){
   const errs={
     eName:v.name.length<2?t("errName"):"",
     ePhone:phoneOk(v.phone)?"":t("errPhone"),
-    eCity:deliveryMethod==="delivery"&&S.cities.length&&!v.city_id?"Select a city":""
+    eCity:deliveryMethod==="delivery"&&S.cities.length&&!v.city_id?"Select a city":"",
+    eAddr:deliveryMethod==="delivery"&&v.address.length<3?t("errAddr"):""
   };
   Object.entries(errs).forEach(([k,m])=>$(k).textContent=m);
   if(Object.values(errs).some(Boolean)) return;
