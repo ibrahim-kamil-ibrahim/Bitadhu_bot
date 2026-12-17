@@ -340,6 +340,64 @@ def test_admin_drivers_crud(client, monkeypatch):
     assert d_res.status_code == 200
 
 
+def test_cities_crud_and_order_delivery_fee(client, monkeypatch):
+    admin_init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 111})
+    user_init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 42})
+
+    async def fake_get_products(force=False):
+        return sample_products()
+
+    monkeypatch.setattr(main, "get_products", fake_get_products)
+
+    recorded = {}
+
+    async def fake_to_thread(fn, *args, **kwargs):
+        name = getattr(fn, "__name__", "")
+        if name == "_save_city_sync":
+            return {"id": args[0], "name": args[1], "fee": args[2], "active": args[3]}
+        if name == "_list_cities_sync":
+            return [{"id": "c1", "name": "Harar", "fee": 50.0, "active": True}]
+        if name == "_toggle_city_sync":
+            return False
+        if name == "_delete_city_sync":
+            return None
+        if name == "_get_city_sync":
+            return {"id": "c1", "name": "Harar", "fee": 50.0, "active": True} if args[0] == "c1" else None
+        if name == "_append_order_sync":
+            recorded["row"] = args[0]
+        return None
+
+    monkeypatch.setattr(main.asyncio, "to_thread", fake_to_thread)
+
+    # Admin create/update/toggle/delete city
+    c = client.post("/api/admin/cities", json={"name": "Harar", "fee": 50}, headers={"X-Telegram-Init-Data": admin_init})
+    assert c.status_code == 200
+    assert c.json()["city"]["fee"] == 50.0
+
+    pub = client.get("/api/cities")
+    assert pub.status_code == 200
+    assert pub.json()[0]["name"] == "Harar"
+
+    tog = client.post("/api/admin/cities/c1/toggle", headers={"X-Telegram-Init-Data": admin_init})
+    assert tog.status_code == 200
+    assert tog.json()["active"] is False
+
+    d = client.delete("/api/admin/cities/c1", headers={"X-Telegram-Init-Data": admin_init})
+    assert d.status_code == 200
+
+    # Order with city_id adds server-side delivery fee (100 + 50 = 150)
+    ord_res = client.post("/api/orders", json={
+        "initData": user_init,
+        "customer": {"name": "Abebe", "phone": "0911223344", "address": "Harar Jugol", "delivery_method": "delivery", "city_id": "c1"},
+        "items": [{"id": "1", "qty": 1}],
+    })
+    assert ord_res.status_code == 200
+    assert ord_res.json()["total"] == 150.0
+    assert recorded["row"]["delivery_city"] == "Harar"
+    assert recorded["row"]["delivery_fee"] == 50.0
+
+
+
 
 
 

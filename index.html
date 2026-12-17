@@ -181,7 +181,7 @@ const DEMO_PRODUCTS = [
 
 /* ---------- state ---------- */
 const S = {
-  lang: load("lang") || guessLang(), products: [], cat: "ALL", q: "", sort: "new",
+  lang: load("lang") || guessLang(), products: [], cities: [], cityId: "", cat: "ALL", q: "", sort: "new",
   cart: load("cart", true) || {}, loading: true, error: false, sheet: null, busy: false,
   waking: false,
 };
@@ -279,16 +279,27 @@ function renderCart(){
     <button class="primary" id="toCheckout">${esc(t("order"))}</button>`);
 }
 let deliveryMethod="delivery";
+function selectedCity(){
+  if(deliveryMethod!=="delivery"||!S.cities.length) return null;
+  return S.cities.find(c=>c.id===S.cityId)||S.cities[0];
+}
 function renderCheckout(){
   const u=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user)||{};
   const tgName=[u.first_name,u.last_name].filter(Boolean).join(" ")||(u.username?"@"+u.username:"");
   const saved=load("customer",true)||{};
+  const city=selectedCity();
+  if(city) S.cityId=city.id;
+  const delivFee=city?Number(city.fee||0):0;
+  const cityHtml=(deliveryMethod==="delivery"&&S.cities.length)?`
+    <label for="cCity">City / Area</label>
+    <select class="field" id="cCity">${S.cities.map(c=>`<option value="${esc(c.id)}" ${c.id===S.cityId?"selected":""}>${esc(c.name)} (+${esc(money(c.fee))})</option>`).join("")}</select>`:``;
   openSheet("checkout",`<h2>${esc(t("details"))}</h2>
     <label>${esc(t("delivLabel"))}</label>
     <div style="display:flex;gap:8px;margin-top:4px">
       <button type="button" class="${deliveryMethod==="delivery"?"primary":"ghost"}" data-dm="delivery" style="flex:1;margin:0;padding:10px">${esc(t("deliv"))}</button>
       <button type="button" class="${deliveryMethod==="pickup"?"primary":"ghost"}" data-dm="pickup" style="flex:1;margin:0;padding:10px">${esc(t("pickup"))}</button>
     </div>
+    ${cityHtml}
     <label for="cName">${esc(t("name"))}</label><input class="field" id="cName" autocomplete="name" value="${esc(tgName||saved.name||"")}">
     <div class="err" id="eName"></div>
     <label for="cPhone">${esc(t("phone"))}</label><input class="field" id="cPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="${esc(t("phoneOther"))}" value="${esc(saved.phone||"")}">
@@ -303,7 +314,8 @@ function renderCheckout(){
       <div class="err" id="eAddr"></div>
     </div>
     <label for="cNote">${esc(t("note"))}</label><textarea class="field" id="cNote" rows="2"></textarea>
-    <div class="total"><span>${esc(t("total"))}</span><span>${esc(money(cartTotal()))}</span></div>
+    ${delivFee>0?`<div class="total" style="font-size:14px;font-weight:500;margin-bottom:2px"><span>Delivery (${esc(city.name)})</span><span>${esc(money(delivFee))}</span></div>`:""}
+    <div class="total"><span>${esc(t("total"))}</span><span id="coTotal">${esc(money(cartTotal()+delivFee))}</span></div>
     <div class="err" id="eSend"></div>
     <button class="primary" id="submit">${esc(t("send"))}</button>
     <button class="ghost" id="backCart">${esc(t("back"))}</button>`);
@@ -420,7 +432,8 @@ async function submitOrder(){
     phone:$("cPhone").value.trim(),
     address:deliveryMethod==="pickup"?"Pickup at shop":$("cAddr").value.trim(),
     note:$("cNote").value.trim(),
-    delivery_method:deliveryMethod
+    delivery_method:deliveryMethod,
+    city_id:deliveryMethod==="delivery"&&$("cCity")?$("cCity").value:""
   };
   const errs={eName:v.name.length<2?t("errName"):"",ePhone:phoneOk(v.phone)?"":t("errPhone"),eAddr:deliveryMethod==="delivery"&&v.address.length<3?t("errAddr"):""};
   Object.entries(errs).forEach(([k,m])=>$(k).textContent=m);
@@ -503,7 +516,11 @@ async function fetchProducts(timeoutMs){
     return await r.json();
   }finally{clearTimeout(timer)}
 }
+document.addEventListener("change",e=>{
+  if(e.target&&e.target.id==="cCity"){S.cityId=e.target.value;renderCheckout();}
+});
 async function boot(){
+  if(!DEMO){fetch(CONFIG.API_URL+"/api/cities").then(r=>r.ok?r.json():[]).then(c=>{if(Array.isArray(c))S.cities=c}).catch(()=>{});}
   S.loading=true;S.error=false;S.waking=false;renderList();
   const cached = DEMO?null:cacheGet();
   if(cached && Array.isArray(cached) && cached.length){

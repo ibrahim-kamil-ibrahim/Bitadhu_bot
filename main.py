@@ -74,7 +74,7 @@ dp.include_router(router)
 PRODUCT_FIELDS = ["id", "name", "category", "price", "image", "description", "stock", "active"]
 ORDER_FIELDS = ["order_id", "created_at", "user_id", "username", "name", "phone",
                 "address", "note", "items", "total", "status", "payment_status", "payment_photo",
-                "delivery_pin", "driver_id"]
+                "delivery_pin", "driver_id", "delivery_city", "delivery_fee"]
 USER_FIELDS = ["user_id", "username", "first_name", "joined"]
 
 _product_cache = {"at": 0.0, "data": None}
@@ -135,8 +135,18 @@ def init_db_sync() -> None:
                     added_at TEXT NOT NULL DEFAULT ''
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS delivery_cities (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    active BOOLEAN NOT NULL DEFAULT TRUE
+                )
+            """)
             cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_pin TEXT NOT NULL DEFAULT ''")
             cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_id TEXT NOT NULL DEFAULT ''")
+            cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_city TEXT NOT NULL DEFAULT ''")
+            cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee DOUBLE PRECISION NOT NULL DEFAULT 0")
         conn.commit()
 
 
@@ -249,6 +259,7 @@ class Customer(BaseModel):
     address: str = Field(min_length=3, max_length=200)
     note: str = Field(default="", max_length=300)
     delivery_method: str = Field(default="delivery", max_length=30)
+    city_id: str = Field(default="", max_length=60)
 
 
 class OrderIn(BaseModel):
@@ -565,6 +576,65 @@ def _update_driver_sync(driver_id: str, name: str, phone: str) -> dict:
     return dict(row)
 
 
+def _list_cities_sync(active_only: bool = False) -> list[dict]:
+    sql = "SELECT id,name,fee,active FROM delivery_cities"
+    if active_only:
+        sql += " WHERE active = TRUE"
+    sql += " ORDER BY name"
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            return [dict(r) for r in cur.fetchall()]
+
+
+def _get_city_sync(cid: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id,name,fee,active FROM delivery_cities WHERE id=%s", (str(cid),))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+
+def _save_city_sync(cid: str, name: str, fee: float, active: bool = True) -> dict:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO delivery_cities (id, name, fee, active)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (id) DO UPDATE SET
+                  name=EXCLUDED.name, fee=EXCLUDED.fee, active=EXCLUDED.active
+                RETURNING id,name,fee,active
+                """,
+                (str(cid), name, float(fee), bool(active)),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row)
+
+
+def _toggle_city_sync(cid: str) -> bool:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT active FROM delivery_cities WHERE id=%s", (str(cid),))
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError(f"unknown city {cid}")
+            new_active = not bool(row.get("active"))
+            cur.execute("UPDATE delivery_cities SET active=%s WHERE id=%s", (new_active, str(cid)))
+        conn.commit()
+    return new_active
+
+
+def _delete_city_sync(cid: str) -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM delivery_cities WHERE id=%s", (str(cid),))
+            if cur.rowcount == 0:
+                raise ValueError(f"unknown city {cid}")
+        conn.commit()
+
+
 def _set_order_pin_sync(order_id: str, pin: str) -> dict | None:
     with _db_conn() as conn:
         with conn.cursor() as cur:
@@ -773,7 +843,18 @@ async def create_order(body: OrderIn):
     order_id = new_order_id()
     c = body.customer
     dmethod = "Pickup" if (c.delivery_method or "").strip().lower() == "pickup" else "Delivery"
-    addr_display = f"[{dmethod}] {c.address}"
+    delivery_city = ""
+    delivery_fee = 0.0
+    if dmethod == "Delivery" and c.city_id.strip():
+        city = await asyncio.to_thread(_get_city_sync, c.city_id.strip())
+        if not city or not bool(city.get("active", True)):
+            raise HTTPException(status_code=400, detail="Invalid or inactive delivery city")
+        delivery_city = str(city.get("name", ""))
+        delivery_fee = float(city.get("fee", 0) or 0)
+        total += delivery_fee
+        lines.append({"id": "delivery", "name": f"Delivery ({delivery_city})", "qty": 1, "price": delivery_fee, "sub": delivery_fee})
+    city_tag = f" - {delivery_city}" if delivery_city else ""
+    addr_display = f"[{dmethod}{city_tag}] {c.address}"
     items_text = "; ".join(f"{l['name']} x{l['qty']}" for l in lines)
     row = {
         "order_id": order_id,
@@ -791,11 +872,13 @@ async def create_order(body: OrderIn):
         "payment_photo": "",
         "delivery_pin": "",
         "driver_id": "",
+        "delivery_city": delivery_city,
+        "delivery_fee": delivery_fee,
     }
     async with _order_lock:
         await asyncio.to_thread(_append_order_sync, row)
         try:
-            deltas = {l["id"]: l["qty"] for l in lines}
+            deltas = {l["id"]: l["qty"] for l in lines if l["id"] != "delivery"}
             await asyncio.to_thread(_decrement_stock_sync, deltas)
         except Exception as exc:
             await asyncio.to_thread(_delete_order_sync, order_id)
@@ -854,6 +937,52 @@ class DriverIn(BaseModel):
 
 class VerifyPinIn(BaseModel):
     pin: str = Field(min_length=4, max_length=4)
+
+
+class CityIn(BaseModel):
+    id: str = ""
+    name: str = Field(min_length=2, max_length=80)
+    fee: float = Field(ge=0)
+    active: bool = True
+
+
+@app.get("/api/cities")
+async def api_public_cities():
+    return await asyncio.to_thread(_list_cities_sync, True)
+
+
+@app.get("/api/admin/cities")
+async def api_admin_cities(request: Request):
+    _require_admin(request)
+    return await asyncio.to_thread(_list_cities_sync, False)
+
+
+@app.post("/api/admin/cities")
+async def api_admin_save_city(body: CityIn, request: Request):
+    _require_admin(request)
+    cid = body.id.strip() or str(int(time.time() * 1000))
+    city = await asyncio.to_thread(_save_city_sync, cid, body.name.strip(), float(body.fee), body.active)
+    return {"ok": True, "city": city}
+
+
+@app.post("/api/admin/cities/{cid}/toggle")
+async def api_admin_toggle_city(cid: str, request: Request):
+    _require_admin(request)
+    try:
+        new_active = await asyncio.to_thread(_toggle_city_sync, cid)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="City not found")
+    return {"ok": True, "active": new_active}
+
+
+@app.delete("/api/admin/cities/{cid}")
+async def api_admin_delete_city(cid: str, request: Request):
+    _require_admin(request)
+    try:
+        await asyncio.to_thread(_delete_city_sync, cid)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="City not found")
+    return {"ok": True}
 
 
 @app.get("/api/admin/orders")

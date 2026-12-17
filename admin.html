@@ -64,6 +64,7 @@
     <button class="tab on" data-tab="orders">📦 Orders</button>
     <button class="tab" data-tab="products">🛍️ Products</button>
     <button class="tab" data-tab="drivers">🚚 Drivers</button>
+    <button class="tab" data-tab="cities">🏙️ Cities</button>
     <button class="tab" data-tab="stats">📊 Stats</button>
   </div>
 </header>
@@ -98,17 +99,18 @@ async function api(path, opts = {}) {
   return data;
 }
 
-const S = { tab: "orders", filter: "all", orders: [], products: [], drivers: [], stats: {} };
+const S = { tab: "orders", filter: "all", orders: [], products: [], drivers: [], cities: [], stats: {} };
 
 async function loadAll() {
   try {
-    const [orders, products, drivers, stats] = await Promise.all([
+    const [orders, products, drivers, cities, stats] = await Promise.all([
       api("/api/admin/orders"),
       api("/api/admin/products"),
       api("/api/admin/drivers"),
+      api("/api/admin/cities"),
       api("/api/admin/stats"),
     ]);
-    S.orders = orders; S.products = products; S.drivers = drivers; S.stats = stats;
+    S.orders = orders; S.products = products; S.drivers = drivers; S.cities = cities; S.stats = stats;
     render();
   } catch (e) {
     $("app").innerHTML = `<div class="card"><b>Access denied or error</b><p class="muted">${esc(e.message)}</p></div>`;
@@ -124,6 +126,7 @@ function render() {
   if (S.tab === "orders") renderOrders();
   else if (S.tab === "products") renderProducts();
   else if (S.tab === "drivers") renderDrivers();
+  else if (S.tab === "cities") renderCities();
   else renderStats();
 }
 
@@ -194,6 +197,24 @@ function renderDrivers() {
   `;
 }
 
+function renderCities() {
+  $("app").innerHTML = `
+    <button class="primary" id="newCityBtn">+ Add City & Delivery Fee</button>
+    ${S.cities.length ? S.cities.map(c => `
+      <div class="card">
+        <div class="row">
+          <div><b>🏙️ ${esc(c.name)}</b><div class="muted">Delivery Fee: <b>${money(c.fee)}</b></div></div>
+          <span class="badge ${c.active ? "active" : "unactive"}">${c.active ? "Active" : "Unactive"}</span>
+        </div>
+        <div class="btns">
+          <button class="btn pri" data-cedit="${esc(c.id)}">✏️ Edit</button>
+          <button class="btn" data-ctog="${esc(c.id)}">${c.active ? "Deactivate" : "Activate"}</button>
+          <button class="btn dan" data-cdel="${esc(c.id)}">🗑️ Delete</button>
+        </div>
+      </div>`).join("") : `<div class="card muted">No delivery cities yet. Add cities and delivery fees here.</div>`}
+  `;
+}
+
 function renderStats() {
   const st = S.stats;
   $("app").innerHTML = `
@@ -234,6 +255,16 @@ function openDriverForm(d = {}) {
   `);
 }
 
+function openCityForm(c = {}) {
+  openModal(`
+    <h3 style="margin-top:0">${c.id ? "Edit City" : "Add City"}</h3>
+    <label>City / Area Name</label><input class="field" id="cName" placeholder="e.g. Harar, Dire Dawa, Addis Ababa" value="${esc(c.name || "")}">
+    <label>Delivery Fee (ETB)</label><input class="field" id="cFee" type="number" step="0.01" placeholder="e.g. 100" value="${c.fee ?? ""}">
+    <button class="primary" id="saveCityBtn" data-cid="${esc(c.id || "")}">Save City</button>
+    <button class="btn" style="width:100%" onclick="closeModal()">Cancel</button>
+  `);
+}
+
 function openAssignModal(oid) {
   const active = S.drivers.filter(d => d.active);
   openModal(`
@@ -245,7 +276,7 @@ function openAssignModal(oid) {
 
 document.addEventListener("click", async e => {
   if (e.target === $("modalBg")) return closeModal();
-  const el = e.target.closest("[data-tab],[data-filter],[data-ost],[data-assign],[data-doassign],[data-pay],[data-pedit],[data-ptog],[data-pdel],[data-dedit],[data-dtog],[data-ddel],#refreshBtn,#newProdBtn,#saveProdBtn,#newDrvBtn,#saveDrvBtn");
+  const el = e.target.closest("[data-tab],[data-filter],[data-ost],[data-assign],[data-doassign],[data-pay],[data-pedit],[data-ptog],[data-pdel],[data-dedit],[data-dtog],[data-ddel],[data-cedit],[data-ctog],[data-cdel],#refreshBtn,#newProdBtn,#saveProdBtn,#newDrvBtn,#saveDrvBtn,#newCityBtn,#saveCityBtn");
   if (!el) return;
   try {
     if (el.id === "refreshBtn") return await loadAll();
@@ -321,6 +352,28 @@ document.addEventListener("click", async e => {
       if (!confirm("Delete this driver?")) return;
       await api(`/api/admin/drivers/${el.dataset.ddel}`, { method: "DELETE" });
       toast("Driver deleted"); return await loadAll();
+    }
+    if (el.id === "newCityBtn") return openCityForm();
+    if (el.dataset.cedit) {
+      const c = S.cities.find(x => String(x.id) === String(el.dataset.cedit));
+      return openCityForm(c || {});
+    }
+    if (el.id === "saveCityBtn") {
+      await api("/api/admin/cities", {
+        method: "POST",
+        body: JSON.stringify({ id: el.dataset.cid || "", name: $("cName").value.trim(), fee: Number($("cFee").value || 0) })
+      });
+      closeModal(); toast("City saved!");
+      return await loadAll();
+    }
+    if (el.dataset.ctog) {
+      await api(`/api/admin/cities/${el.dataset.ctog}/toggle`, { method: "POST" });
+      toast("City updated"); return await loadAll();
+    }
+    if (el.dataset.cdel) {
+      if (!confirm("Delete this city?")) return;
+      await api(`/api/admin/cities/${el.dataset.cdel}`, { method: "DELETE" });
+      toast("City deleted"); return await loadAll();
     }
   } catch (err) {
     toast(err.message || "Error");
