@@ -307,5 +307,39 @@ def test_driver_api_orders_and_verify(client, monkeypatch):
     assert ok.json()["ok"] is True
 
 
+def test_admin_drivers_crud(client, monkeypatch):
+    admin_init = make_init_data("123456:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd", {"id": 111})
+
+    async def fake_to_thread(fn, *args, **kwargs):
+        name = getattr(fn, "__name__", "")
+        if name == "_add_driver_sync":
+            return None
+        if name == "_update_driver_sync":
+            return {"driver_id": args[0], "name": args[1], "phone": args[2], "active": True}
+        if name == "_toggle_driver_sync":
+            return False
+        if name == "_delete_driver_sync":
+            return None
+        return []
+
+    monkeypatch.setattr(main.asyncio, "to_thread", fake_to_thread)
+
+    c_res = client.post("/api/admin/drivers", json={"name": "Abebe", "phone": "0911223344"}, headers={"X-Telegram-Init-Data": admin_init})
+    assert c_res.status_code == 200
+    assert c_res.json()["ok"] is True
+
+    u_res = client.post("/api/admin/drivers/0911223344", json={"name": "Abebe K", "phone": "0911223355"}, headers={"X-Telegram-Init-Data": admin_init})
+    assert u_res.status_code == 200
+    assert u_res.json()["driver"]["name"] == "Abebe K"
+
+    t_res = client.post("/api/admin/drivers/0911223344/toggle", headers={"X-Telegram-Init-Data": admin_init})
+    assert t_res.status_code == 200
+    assert t_res.json()["active"] is False
+
+    d_res = client.delete("/api/admin/drivers/0911223344", headers={"X-Telegram-Init-Data": admin_init})
+    assert d_res.status_code == 200
+
+
+
 
 

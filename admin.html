@@ -186,6 +186,7 @@ function renderDrivers() {
           <span class="badge ${d.active ? "active" : "unactive"}">${d.active ? "Active" : "Unactive"}</span>
         </div>
         <div class="btns">
+          <button class="btn pri" data-dedit="${esc(d.driver_id)}">✏️ Edit</button>
           <button class="btn" data-dtog="${esc(d.driver_id)}">${d.active ? "Deactivate" : "Activate"}</button>
           <button class="btn dan" data-ddel="${esc(d.driver_id)}">🗑️ Delete</button>
         </div>
@@ -223,12 +224,12 @@ function openProductForm(p = {}) {
   `);
 }
 
-function openDriverForm() {
+function openDriverForm(d = {}) {
   openModal(`
-    <h3 style="margin-top:0">Add Driver</h3>
-    <label>Full Name</label><input class="field" id="dName" placeholder="e.g. Abebe Kebede">
-    <label>Phone Number</label><input class="field" id="dPhone" type="tel" placeholder="0911223344">
-    <button class="primary" id="saveDrvBtn">Save Driver</button>
+    <h3 style="margin-top:0">${d.driver_id ? "Edit Driver" : "Add Driver"}</h3>
+    <label>Full Name</label><input class="field" id="dName" placeholder="e.g. Abebe Kebede" value="${esc(d.name || "")}">
+    <label>Phone Number</label><input class="field" id="dPhone" type="tel" placeholder="0911223344" value="${esc(d.phone || "")}">
+    <button class="primary" id="saveDrvBtn" data-did="${esc(d.driver_id || "")}">Save Driver</button>
     <button class="btn" style="width:100%" onclick="closeModal()">Cancel</button>
   `);
 }
@@ -244,7 +245,7 @@ function openAssignModal(oid) {
 
 document.addEventListener("click", async e => {
   if (e.target === $("modalBg")) return closeModal();
-  const el = e.target.closest("[data-tab],[data-filter],[data-ost],[data-assign],[data-doassign],[data-pay],[data-pedit],[data-ptog],[data-pdel],[data-dtog],[data-ddel],#refreshBtn,#newProdBtn,#saveProdBtn,#newDrvBtn,#saveDrvBtn");
+  const el = e.target.closest("[data-tab],[data-filter],[data-ost],[data-assign],[data-doassign],[data-pay],[data-pedit],[data-ptog],[data-pdel],[data-dedit],[data-dtog],[data-ddel],#refreshBtn,#newProdBtn,#saveProdBtn,#newDrvBtn,#saveDrvBtn");
   if (!el) return;
   try {
     if (el.id === "refreshBtn") return await loadAll();
@@ -301,9 +302,15 @@ document.addEventListener("click", async e => {
       toast("Product deleted"); return await loadAll();
     }
     if (el.id === "newDrvBtn") return openDriverForm();
+    if (el.dataset.dedit) {
+      const d = S.drivers.find(x => String(x.driver_id) === String(el.dataset.dedit));
+      return openDriverForm(d || {});
+    }
     if (el.id === "saveDrvBtn") {
-      await api("/api/admin/drivers", { method: "POST", body: JSON.stringify({ name: $("dName").value.trim(), phone: $("dPhone").value.trim() }) });
-      closeModal(); toast("Driver added!");
+      const did = el.dataset.did || "";
+      const path = did ? `/api/admin/drivers/${did}` : "/api/admin/drivers";
+      await api(path, { method: "POST", body: JSON.stringify({ name: $("dName").value.trim(), phone: $("dPhone").value.trim() }) });
+      closeModal(); toast(did ? "Driver updated!" : "Driver added!");
       return await loadAll();
     }
     if (el.dataset.dtog) {

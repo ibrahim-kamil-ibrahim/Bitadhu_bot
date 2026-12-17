@@ -551,6 +551,20 @@ def _delete_driver_sync(driver_id: str) -> None:
         conn.commit()
 
 
+def _update_driver_sync(driver_id: str, name: str, phone: str) -> dict:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE drivers SET name=%s, phone=%s WHERE driver_id=%s RETURNING driver_id,name,phone,active,added_at",
+                (name, phone, str(driver_id)),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError(f"unknown driver {driver_id}")
+        conn.commit()
+    return dict(row)
+
+
 def _set_order_pin_sync(order_id: str, pin: str) -> dict | None:
     with _db_conn() as conn:
         with conn.cursor() as cur:
@@ -977,6 +991,19 @@ async def api_admin_add_driver(body: DriverIn, request: Request):
     did = body.driver_id.strip() or digits
     await asyncio.to_thread(_add_driver_sync, did, body.name.strip(), body.phone.strip())
     return {"ok": True, "driver_id": did}
+
+
+@app.post("/api/admin/drivers/{did}")
+async def api_admin_update_driver(did: str, body: DriverIn, request: Request):
+    _require_admin(request)
+    digits = re.sub(r"\D", "", body.phone)
+    if len(digits) < 7:
+        raise HTTPException(status_code=400, detail="Invalid phone number")
+    try:
+        drv = await asyncio.to_thread(_update_driver_sync, did, body.name.strip(), body.phone.strip())
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    return {"ok": True, "driver": drv}
 
 
 @app.post("/api/admin/drivers/{did}/toggle")
