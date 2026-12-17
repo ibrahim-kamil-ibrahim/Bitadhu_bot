@@ -1070,7 +1070,7 @@ async def cmd_refresh(m: Message):
 @router.message(Command("broadcast"), _admin_filter())
 async def cmd_broadcast(m: Message, command: CommandObject):
     if not command.args:
-        return await m.answer("Usage: /broadcast <message>")
+        return await m.answer("Usage: /broadcast &lt;message&gt;")
     try:
         ids = await asyncio.to_thread(_all_user_ids_sync)
     except Exception:
@@ -1245,7 +1245,7 @@ async def addp_stock(m: Message, state: FSMContext):
 async def cmd_editproduct(m: Message, command: CommandObject):
     pid = (command.args or "").strip()
     if not pid:
-        return await m.answer("Usage: /editproduct <product_id>")
+        return await m.answer("Usage: /editproduct &lt;product_id&gt;")
     try:
         p = await asyncio.to_thread(_get_product_sync, pid)
     except Exception:
@@ -1342,7 +1342,7 @@ async def cmd_products(m: Message):
 async def cmd_delproduct(m: Message, command: CommandObject):
     pid = (command.args or "").strip()
     if not pid:
-        return await m.answer("Usage: /delproduct <id>")
+        return await m.answer("Usage: /delproduct &lt;id&gt;")
     try:
         await asyncio.to_thread(_delete_product_sync, pid)
         invalidate_product_cache()
@@ -1356,7 +1356,7 @@ async def cmd_delproduct(m: Message, command: CommandObject):
 async def cmd_setstock(m: Message, command: CommandObject):
     args = (command.args or "").split()
     if len(args) != 2 or not args[1].isdigit():
-        return await m.answer("Usage: /setstock <product_id> <number>")
+        return await m.answer("Usage: /setstock &lt;product_id&gt; &lt;number&gt;")
     pid, stock = args[0], int(args[1])
     try:
         await asyncio.to_thread(_set_product_stock_sync, pid, stock)
@@ -1376,7 +1376,7 @@ async def cmd_myid(m: Message):
 async def cmd_adddriver(m: Message, command: CommandObject):
     parts = (command.args or "").strip().split(maxsplit=2)
     if len(parts) < 3 or not parts[0].lstrip("-").isdigit():
-        return await m.answer("Usage: /adddriver <telegram_id> <name> <phone>\n(Driver can get their ID via /myid)")
+        return await m.answer("Usage: <code>/adddriver &lt;telegram_id&gt; &lt;name&gt; &lt;phone&gt;</code>\n(Driver can get their ID via /myid)")
     did, name, phone = parts[0], parts[1], parts[2]
     try:
         await asyncio.to_thread(_add_driver_sync, did, name, phone)
@@ -1398,7 +1398,7 @@ async def cmd_drivers(m: Message):
         log.exception("list drivers failed")
         return await m.answer("Could not load drivers.")
     if not rows:
-        return await m.answer("No drivers registered. Add one with:\n/adddriver <telegram_id> <name> <phone>")
+        return await m.answer("No drivers registered. Add one with:\n<code>/adddriver &lt;telegram_id&gt; &lt;name&gt; &lt;phone&gt;</code>")
     for d in rows[:30]:
         active = bool(d.get("active", True))
         did = str(d.get("driver_id", ""))
@@ -1616,7 +1616,7 @@ async def cb_product(c: CallbackQuery):
                 pass
         elif action == "stock":
             await c.answer()
-            await c.message.answer(f"Send: /setstock {esc(pid)} <number>")
+            await c.message.answer(f"Send: <code>/setstock {esc(pid)} &lt;number&gt;</code>")
         else:
             await c.answer("Unknown")
     except Exception:
