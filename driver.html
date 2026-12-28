@@ -3,53 +3,129 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Driver App — Dukaana Koo</title>
+<title>Driver App — DIRA Market</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root{
-    --bg:var(--tg-theme-bg-color,#0b110e);
-    --card:var(--tg-theme-secondary-bg-color,#131d18);
-    --text:var(--tg-theme-text-color,#ecf3ef);
-    --muted:var(--tg-theme-hint-color,#8fa59a);
-    --accent:var(--tg-theme-button-color,#10b981);
-    --accent-2:#34d399;
-    --accent-text:var(--tg-theme-button-text-color,#042016);
-    --line:rgba(255,255,255,.08);
-    --shadow:0 6px 24px rgba(0,0,0,.28);
+    --bg:#F4F7F5; --surface:#FFFFFF; --ink:#0E1A15; --muted:#5C6E66; --line:#E1E8E4;
+    --accent:#059669; --accent-2:#10B981; --on-accent:#FFFFFF; --tag:#F59E0B; --on-tag:#1F1300; --danger:#DC2626;
+    --shadow:0 4px 18px rgba(14,26,21,.06); --r-card:18px; --r-ctl:12px;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0B110E; --surface:#131D18; --ink:#ECF3EF; --muted:#8FA59A; --line:#213028;
+    --accent:#10B981; --accent-2:#34D399; --on-accent:#042016; --tag:#FBBF24; --on-tag:#1F1300; --danger:#F87171;
+    --shadow:0 6px 24px rgba(0,0,0,.32);
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:36px;-webkit-font-smoothing:antialiased}
-  header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding:12px 14px}
-  h1{margin:0 0 10px;font-size:19px;font-weight:800;letter-spacing:-.02em;display:flex;justify-content:space-between;align-items:center}
-  .tabs{display:flex;gap:8px}
-  .tab{flex:1;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--muted);font-weight:600;font-size:13px;cursor:pointer;text-align:center;transition:.15s ease}
-  .tab.on{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-text);border-color:transparent;font-weight:700;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 28%,transparent)}
-  main{padding:14px;max-width:600px;margin:0 auto}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:15px;margin-bottom:12px;box-shadow:var(--shadow)}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:16px;line-height:1.45;-webkit-font-smoothing:antialiased}
+  button,input,textarea,select{font:inherit;color:inherit}
+  button{cursor:pointer;border:0;background:none;transition:transform .12s ease,opacity .15s ease,background-color .15s ease}
+  button:active{transform:scale(.97)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  a{color:var(--accent);text-decoration:none;font-weight:700}
+  header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding:12px 14px}
+  h1{margin:0;font-size:19px;font-weight:800;letter-spacing:-.025em;display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .brand{background:linear-gradient(135deg,var(--ink),var(--accent));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .hactions{display:flex;gap:6px}
+  .icon-btn{padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:13px;font-weight:700;box-shadow:var(--shadow)}
+  .sub{font-size:12.5px;color:var(--muted);font-weight:600;margin-top:3px}
+  .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-top:11px;padding-bottom:2px}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:none;padding:9px 13px;border:1px solid var(--line);border-radius:999px;background:var(--surface);
+    color:var(--muted);font-weight:700;font-size:13px;text-align:center;white-space:nowrap;transition:.15s ease}
+  .tab.on{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);border-color:transparent;
+    box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 30%,transparent)}
+  main{padding:14px;max-width:640px;margin:0 auto}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:15px;margin-bottom:12px;box-shadow:var(--shadow)}
   .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
-  .badge{font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.03em;background:rgba(168,85,247,.18);color:#c084fc}
-  .badge.delivered{background:rgba(16,185,129,.18);color:#34d399}
+  .badge{font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.03em;
+    background:color-mix(in srgb,var(--ink) 8%,transparent);white-space:nowrap}
+  .badge.new{background:rgba(245,158,11,.18);color:#B45309}
+  .badge.confirmed{background:rgba(59,130,246,.18);color:#1D4ED8}
+  .badge.shipped{background:rgba(168,85,247,.18);color:#7E22CE}
+  .badge.delivered{background:rgba(16,185,129,.18);color:#047857}
+  .badge.cancelled{background:rgba(239,68,68,.18);color:#B91C1C}
+  :root[data-theme="dark"] .badge.new{color:#FBBF24}
+  :root[data-theme="dark"] .badge.confirmed{color:#60A5FA}
+  :root[data-theme="dark"] .badge.shipped{color:#C084FC}
+  :root[data-theme="dark"] .badge.delivered{color:#34D399}
+  :root[data-theme="dark"] .badge.cancelled{color:#F87171}
   .muted{color:var(--muted);font-size:13px;line-height:1.45}
-  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
-  a.act,button.act{display:flex;align-items:center;justify-content:center;gap:6px;padding:11px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--text);text-decoration:none;font-size:13px;font-weight:700;cursor:pointer;transition:transform .12s ease}
-  a.act:active,button.act:active,.pin-btn:active{transform:scale(.97)}
-  .pin-box{display:flex;gap:8px;margin-top:12px}
-  .pin-in{flex:1;padding:12px;border-radius:11px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:17px;font-weight:800;letter-spacing:5px;text-align:center}
+  .price{display:inline-block;background:var(--tag);color:var(--on-tag);font-weight:800;font-size:13px;
+    padding:3px 10px;border-radius:999px;letter-spacing:-.01em;white-space:nowrap}
+  .cust{font-size:14.5px;font-weight:700;margin:8px 0 5px}
+  .items{font-size:13.5px;word-break:break-word}
+  .addr{font-size:13.5px;margin-top:7px;padding:9px 11px;border-radius:var(--r-ctl);
+    background:color-mix(in srgb,var(--ink) 4%,var(--surface));border:1px dashed var(--line);word-break:break-word}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+  .act{display:flex;align-items:center;justify-content:center;gap:6px;padding:11px;border-radius:var(--r-ctl);
+    border:1px solid var(--line);background:color-mix(in srgb,var(--ink) 4%,var(--surface));color:var(--ink);
+    text-decoration:none;font-size:13px;font-weight:700;transition:transform .12s ease}
+  .act:active{transform:scale(.97)}
+  .act.pri{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);border-color:transparent;
+    box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 28%,transparent)}
+  .pin-box{display:flex;gap:8px;margin-top:11px}
+  .pin-in{flex:1;padding:12px;border-radius:var(--r-ctl);border:1px solid var(--line);background:var(--bg);
+    font-size:17px;font-weight:800;letter-spacing:5px;text-align:center}
   .pin-in:focus{border-color:var(--accent);outline:none}
-  .pin-btn{padding:12px 15px;border:none;border-radius:11px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-text);font-weight:800;font-size:13px;cursor:pointer;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 26%,transparent)}
-  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;border:1px solid rgba(255,255,255,.12);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:.2s;z-index:99}
+  .pin-btn{padding:12px 15px;border-radius:var(--r-ctl);border:none;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);
+    font-weight:800;font-size:13px;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 26%,transparent)}
+  .pin-btn[disabled]{opacity:.55;cursor:wait}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:15px;box-shadow:var(--shadow)}
+  .stat b{font-size:24px;display:block;margin-top:4px;color:var(--accent);font-variant-numeric:tabular-nums}
+  .stat.wide{grid-column:1/-1;background:linear-gradient(135deg,color-mix(in srgb,var(--tag) 16%,var(--surface)),var(--surface));
+    border-color:color-mix(in srgb,var(--tag) 40%,var(--line))}
+  .stat.wide b{color:var(--on-tag)}
+  :root[data-theme="dark"] .stat.wide b{color:var(--tag)}
+  .gps{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+  .gps-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .dot{width:9px;height:9px;border-radius:999px;background:var(--muted);display:inline-block;flex:none}
+  .dot.on{background:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent);animation:pulse 1.8s infinite}
+  @keyframes pulse{50%{box-shadow:0 0 0 8px color-mix(in srgb,var(--accent) 0%,transparent)}}
+  .gps-actions{display:flex;gap:8px;margin-top:12px}
+  .gps-actions button{flex:1;padding:11px;border-radius:var(--r-ctl);border:1px solid var(--line);
+    background:color-mix(in srgb,var(--ink) 4%,var(--surface));font-weight:700;font-size:13px}
+  .gps-actions button.pri{background:var(--accent);color:var(--on-accent);border-color:transparent}
+  .gps-actions button.dan{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger);
+    border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
+  .state{text-align:center;padding:38px 16px;color:var(--muted)}
+  .state .big{font-size:36px;display:block;margin-bottom:9px}
+  .state button{margin-top:12px;padding:11px 20px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:800}
+  .skel{height:120px;border-radius:var(--r-card);background:linear-gradient(90deg,var(--line),var(--surface),var(--line));
+    background-size:200% 100%;animation:sk 1.2s infinite linear;margin-bottom:12px}
+  @keyframes sk{to{background-position:-200% 0}}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);
+    padding:10px 18px;border-radius:999px;font-size:13px;font-weight:700;opacity:0;pointer-events:none;
+    transition:.2s;z-index:99;max-width:90vw;text-align:center}
   .toast.on{opacity:1}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <h1><span id="drvTitle">🚚 Driver App</span><button class="act" id="refreshBtn" style="padding:6px 10px;font-size:12px">↻ Refresh</button></h1>
-  <div class="tabs">
+  <h1>
+    <span class="brand">DIRA Market</span>
+    <span class="hactions">
+      <button class="icon-btn" id="themeBtn" aria-label="Toggle light and dark theme">◐</button>
+      <button class="icon-btn" id="refreshBtn" aria-label="Refresh">↻</button>
+    </span>
+  </h1>
+  <div class="sub" id="drvSub">Driver</div>
+  <div class="tabs" id="tabs">
     <button class="tab on" data-tab="active">📦 Active</button>
     <button class="tab" data-tab="done">✅ Delivered</button>
+    <button class="tab" data-tab="map">🗺️ Map</button>
+    <button class="tab" data-tab="earn">💰 Earnings</button>
   </div>
 </header>
-<main id="app"><div class="muted" style="text-align:center;padding:30px">Loading...</div></main>
+<main id="app"><div class="skel"></div><div class="skel"></div><div class="skel"></div></main>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -65,91 +141,361 @@ function toast(msg) {
   const t = $("toast");
   t.textContent = msg;
   t.classList.add("on");
-  setTimeout(() => t.classList.remove("on"), 2400);
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("on"), 2600);
 }
 
 async function api(path, opts = {}) {
-  const headers = Object.assign({
-    "Content-Type": "application/json",
-    "X-Telegram-Init-Data": tg ? tg.initData : ""
-  }, opts.headers || {});
+  const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  if (tg && tg.initData) headers["X-Telegram-Init-Data"] = tg.initData;
   const res = await fetch(API_URL + path, Object.assign({}, opts, { headers }));
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || "Request failed");
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`);
   return data;
 }
 
-const S = { tab: "active", driver: null, orders: [] };
+/* ---------------- theme ---------------- */
+function applyTheme(mode) {
+  const dark = mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+let themeMode = localStorage.getItem("dira_theme") || "system";
+applyTheme(themeMode);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (themeMode === "system") applyTheme("system"); });
+$("themeBtn").addEventListener("click", () => {
+  themeMode = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("dira_theme", themeMode);
+  applyTheme(themeMode);
+});
 
-function extractMapUrl(addr) {
+/* ---------------- state ---------------- */
+const S = { tab: "active", driver: null, orders: [], stats: null, statsError: "", error: "", loaded: {} };
+
+function activeOrders() {
+  return S.orders.filter(o => {
+    const st = String(o.status || "").toLowerCase();
+    return st !== "delivered" && st !== "cancelled";
+  });
+}
+
+function mapUrl(addr) {
   const m = String(addr || "").match(/https?:\/\/[^\s)]+/);
   if (m) return m[0];
   return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr || "");
 }
 
 async function loadOrders() {
-  try {
-    const data = await api("/api/driver/orders");
-    S.driver = data.driver;
-    S.orders = data.orders || [];
-    if (S.driver && S.driver.name) $("drvTitle").textContent = `🚚 ${S.driver.name}`;
-    render();
-  } catch (e) {
-    $("app").innerHTML = `<div class="card"><b>Driver access required</b><p class="muted">${esc(e.message)}<br><br>Send <code>/driver</code> in the bot to link your phone number first.</p></div>`;
-  }
+  const data = await api("/api/driver/orders");
+  S.driver = data.driver || null;
+  S.orders = data.orders || [];
+  S.error = "";
+  if (S.driver && S.driver.name) $("drvSub").textContent = `🚚 ${S.driver.name} · ${S.driver.phone || ""}`.trim();
 }
+
+async function loadStats() {
+  S.stats = await api("/api/driver/stats");
+  S.statsError = "";
+}
+
+/* ---------------- GPS sharing ---------------- */
+const GPS = {
+  watchId: null,
+  last: null,
+  lastSent: 0,
+  status: "",
+  on: localStorage.getItem("dira_gps") === "1",
+};
+
+function gpsStart() {
+  if (!navigator.geolocation) { toast("Location is not available on this device"); return; }
+  GPS.on = true;
+  localStorage.setItem("dira_gps", "1");
+  GPS.status = "Requesting permission…";
+  renderGps();
+  GPS.watchId = navigator.geolocation.watchPosition(
+    pos => {
+      GPS.last = { lat: pos.coords.latitude, lng: pos.coords.longitude, at: Date.now() };
+      GPS.status = "";
+      gpsPush();
+      renderGps();
+    },
+    err => {
+      GPS.on = false;
+      localStorage.setItem("dira_gps", "0");
+      GPS.status = err.code === 1 ? "Location permission denied" : (err.message || "Could not get your location");
+      renderGps();
+    },
+    { enableHighAccuracy: true, maximumAge: 4000, timeout: 20000 }
+  );
+}
+
+function gpsStop() {
+  if (GPS.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(GPS.watchId);
+  GPS.watchId = null;
+  GPS.on = false;
+  localStorage.setItem("dira_gps", "0");
+  api("/api/driver/location/stop", { method: "POST" }).catch(() => {});
+  renderGps();
+  toast("Location sharing stopped");
+}
+
+function gpsPush(force) {
+  if (!GPS.last) return false;
+  const now = Date.now();
+  if (!force && GPS.lastSent && now - GPS.lastSent < 10000) return false;
+  GPS.lastSent = now;
+  api("/api/driver/location", {
+    method: "POST",
+    body: JSON.stringify({ lat: GPS.last.lat, lng: GPS.last.lng, order_id: "" }),
+  }).then(() => { GPS.pushedAt = Date.now(); renderGpsAge(); })
+    .catch(e => { GPS.status = e.message; renderGps(); });
+  return true;
+}
+
+function ageText(ts) {
+  if (!ts) return "not sent yet";
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 10) return "just now";
+  if (s < 60) return s + "s ago";
+  return Math.round(s / 60) + " min ago";
+}
+
+function gpsCardHtml() {
+  const pos = GPS.last;
+  const coords = pos ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : "—";
+  const mapLink = pos
+    ? `<a href="https://www.google.com/maps?q=${pos.lat},${pos.lng}" target="_blank" rel="noopener">Open my position</a>`
+    : "";
+  const canPush = Boolean(GPS.on && GPS.last);
+  return `
+    <div class="card gps" id="gpsCard">
+      <div class="gps-head">
+        <div style="display:flex;gap:9px;align-items:center;min-width:0">
+          <span class="dot ${GPS.on ? "on" : ""}"></span>
+          <div style="min-width:0">
+            <b>📍 Live location</b>
+            <div class="muted" id="gpsState">${GPS.on ? "Sharing with the shop" : "Not sharing"}</div>
+          </div>
+        </div>
+        <span class="muted" style="text-align:right" id="gpsAge">${GPS.on ? "sent " + esc(ageText(GPS.pushedAt)) : ""}</span>
+      </div>
+      <div class="muted" style="margin-top:9px">Position: <b style="color:var(--ink)">${esc(coords)}</b>${mapLink ? " · " + mapLink : ""}</div>
+      ${GPS.status ? `<div class="muted" style="margin-top:7px;color:var(--danger)">${esc(GPS.status)}</div>` : ""}
+      <div class="gps-actions">
+        ${GPS.on
+          ? `<button class="dan" data-gps="stop">■ Stop sharing</button>`
+          : `<button class="pri" data-gps="start">▶ Start sharing</button>`}
+        <button data-gps="push" ${canPush ? "" : "disabled"} ${canPush ? "" : 'style="opacity:.5"'}>Send now</button>
+      </div>
+    </div>`;
+}
+
+function renderGps() {
+  const host = $("gpsCard");
+  if (host) host.outerHTML = gpsCardHtml();
+}
+
+/* Update only the "sent Xs ago" label so we never rebuild the card
+   under the driver's finger while they are reaching for a button. */
+function renderGpsAge() {
+  const el = $("gpsAge");
+  if (el) el.textContent = GPS.on ? "sent " + ageText(GPS.pushedAt) : "";
+}
+
+/* ---------------- render ---------------- */
+function skeleton() { $("app").innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>'; }
 
 function render() {
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab));
-  const list = S.orders.filter(o => {
-    const st = (o.status || "").toLowerCase();
-    return S.tab === "done" ? st === "delivered" : st !== "delivered" && st !== "cancelled";
-  });
-  if (!list.length) {
-    $("app").innerHTML = `<div class="card muted" style="text-align:center;padding:24px">${S.tab === "done" ? "No completed deliveries yet." : "No active deliveries assigned to you."}</div>`;
+  const fn = { active: renderActive, done: renderDone, map: renderMap, earn: renderEarn }[S.tab];
+  fn();
+}
+
+function orderCard(o, withPin) {
+  return `
+    <div class="card">
+      <div class="row">
+        <b>#${esc(o.order_id)}</b>
+        <span class="badge ${esc(String(o.status || "").toLowerCase())}">${esc(o.status || "-")}</span>
+      </div>
+      <div class="cust">${esc(o.name)}</div>
+      <div class="items">${esc(o.items)}</div>
+      <div class="row" style="margin-top:9px;align-items:center">
+        <span class="muted">Total</span>
+        <span class="price">${money(o.total)}</span>
+      </div>
+      <div class="addr">📍 ${esc(o.address)}</div>
+      <div class="actions">
+        <a class="act" href="tel:${esc(o.phone)}">📞 Call customer</a>
+        <a class="act pri" href="${esc(mapUrl(o.address))}" target="_blank" rel="noopener">🗺️ Open map</a>
+      </div>
+      ${withPin ? `
+        <div class="pin-box">
+          <input class="pin-in" id="pin-${esc(o.order_id)}" type="tel" inputmode="numeric" maxlength="4"
+                 placeholder="PIN" aria-label="4 digit delivery PIN">
+          <button class="pin-btn" data-verify="${esc(o.order_id)}">Confirm delivery</button>
+        </div>` : ""}
+    </div>`;
+}
+
+function renderActive() {
+  const list = activeOrders();
+  $("app").innerHTML = `
+    ${gpsCardHtml()}
+    ${list.length
+      ? list.map(o => orderCard(o, true)).join("")
+      : `<div class="state"><span class="big">📦</span>No active deliveries assigned to you.<br>
+           <span class="muted">New orders appear here as soon as the shop assigns them.</span>
+           <br><button id="retryBtn">Refresh</button></div>`}
+  `;
+}
+
+function renderDone() {
+  const list = S.orders.filter(o => String(o.status || "").toLowerCase() === "delivered");
+  $("app").innerHTML = list.length
+    ? list.map(o => orderCard(o, false)).join("")
+    : `<div class="state"><span class="big">✅</span>No completed deliveries yet.<br>
+         <span class="muted">Deliveries you confirm with a PIN move here.</span>
+         <br><button id="retryBtn">Refresh</button></div>`;
+}
+
+function renderMap() {
+  const list = activeOrders();
+  const pos = GPS.last;
+  $("app").innerHTML = `
+    ${gpsCardHtml()}
+    <div class="card">
+      <b>🗺️ Delivery stops</b>
+      <div class="muted" style="margin-top:5px">${list.length} open ${list.length === 1 ? "stop" : "stops"} · tap a stop to navigate.</div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:11px">
+        ${list.length ? list.map(o => `
+          <a class="act" href="${esc(mapUrl(o.address))}" target="_blank" rel="noopener" style="justify-content:flex-start;text-align:left">
+            <span style="flex:1;min-width:0">
+              <b>#${esc(o.order_id)}</b><br>
+              <span class="muted" style="font-weight:600">${esc(o.name)} · ${esc(o.address)}</span>
+            </span>
+            <span>›</span>
+          </a>`).join("")
+        : `<div class="muted">No stops yet.</div>`}
+      </div>
+    </div>
+    <div class="card">
+      <b>📍 My last position</b>
+      <div class="muted" style="margin-top:6px">
+        ${pos ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)} · ${esc(ageText(GPS.last && GPS.pushedAt))}`
+              : "Nothing shared yet. Start location sharing above."}
+      </div>
+      ${pos ? `<div class="gps-actions"><button class="pri" data-gps="openme">Open my position on the map</button></div>` : ""}
+    </div>
+  `;
+}
+
+function renderEarn() {
+  const st = S.stats;
+  if (!st) {
+    $("app").innerHTML = S.statsError
+      ? `<div class="card"><b>Couldn't load earnings</b>
+           <p class="muted">${esc(S.statsError)}</p>
+           <div class="gps-actions"><button class="pri" id="retryBtn">Try again</button></div></div>`
+      : '<div class="skel"></div><div class="skel"></div>';
     return;
   }
-  $("app").innerHTML = list.map(o => `
-    <div class="card">
-      <div class="row"><b>#${esc(o.order_id)}</b><span class="badge ${esc((o.status || "").toLowerCase())}">${esc(o.status)}</span></div>
-      <div style="margin:8px 0;font-size:14px"><b>${esc(o.name)}</b></div>
-      <div class="muted">${esc(o.items)} · <b>${money(o.total)}</b></div>
-      <div class="muted" style="margin-top:6px">📍 ${esc(o.address)}</div>
-      <div class="actions">
-        <a class="act" href="tel:${esc(o.phone)}">📞 Call Customer</a>
-        <a class="act" href="${esc(extractMapUrl(o.address))}" target="_blank" rel="noopener">🗺️ Open Google Maps</a>
+  $("app").innerHTML = `
+    <div class="grid2">
+      <div class="stat wide">
+        <span class="muted">Value delivered</span>
+        <b>${money(st.revenue)}</b>
+        <span class="muted">Across ${esc(st.delivered)} completed ${st.delivered === 1 ? "order" : "orders"}</span>
       </div>
-      ${S.tab === "active" ? `
-        <div class="pin-box">
-          <input class="pin-in" id="pin-${esc(o.order_id)}" type="tel" inputmode="numeric" maxlength="4" placeholder="4-digit PIN">
-          <button class="pin-btn" data-verify="${esc(o.order_id)}">✅ Confirm Delivery</button>
-        </div>` : ""}
-    </div>`).join("");
+      <div class="stat"><span class="muted">Delivered</span><b>${esc(st.delivered)}</b></div>
+      <div class="stat"><span class="muted">Delivered today</span><b>${esc(st.today_delivered)}</b></div>
+      <div class="stat"><span class="muted">In progress</span><b>${esc(st.pending)}</b></div>
+      <div class="stat"><span class="muted">Cancelled</span><b>${esc(st.cancelled)}</b></div>
+    </div>
+    <div class="card" style="margin-top:11px">
+      <div class="muted">
+        Value delivered is the total of every order you completed. Payment is confirmed by the shop
+        before an order counts here.
+      </div>
+      <div class="gps-actions"><button class="pri" id="retryBtn">↻ Refresh earnings</button></div>
+    </div>
+  `;
+}
+
+function renderError(msg) {
+  $("app").innerHTML = `<div class="card"><b>Couldn't load your deliveries</b>
+    <p class="muted">${esc(msg)}<br><br>Send <code>/driver</code> in the bot to link your account, then try again.</p>
+    <div class="gps-actions"><button class="pri" id="retryBtn">Try again</button></div></div>`;
+}
+
+/* ---------------- load / events ---------------- */
+async function refresh() {
+  skeleton();
+  try {
+    await loadOrders();
+    if (S.tab === "earn") {
+      try { await loadStats(); } catch (e) { S.statsError = e.message || "Request failed"; }
+    }
+    render();
+  } catch (e) {
+    renderError(e.message || "Request failed");
+  }
+}
+
+async function go(tab) {
+  S.tab = tab;
+  render();
+  if (tab === "earn" && !S.stats && !S.statsError) {
+    skeleton();
+    try { await loadStats(); } catch (e) { S.statsError = e.message || "Request failed"; }
+    render();
+  }
 }
 
 document.addEventListener("click", async e => {
-  const el = e.target.closest("[data-tab],[data-verify],#refreshBtn");
+  const el = e.target.closest("[data-tab],[data-verify],[data-gps],#refreshBtn,#retryBtn");
   if (!el) return;
-  if (el.id === "refreshBtn") return await loadOrders();
-  if (el.dataset.tab) { S.tab = el.dataset.tab; return render(); }
-  if (el.dataset.verify) {
-    const oid = el.dataset.verify;
-    const pin = ($("pin-" + oid)?.value || "").trim();
-    if (!/^\d{4}$/.test(pin)) return toast("Enter 4-digit PIN from customer");
-    try {
-      el.disabled = true;
-      await api(`/api/driver/orders/${oid}/verify`, { method: "POST", body: JSON.stringify({ pin }) });
-      toast(`Order #${oid} delivered!`);
-      await loadOrders();
-    } catch (err) {
-      el.disabled = false;
-      toast(err.message || "Wrong PIN");
+  try {
+    if (el.id === "refreshBtn" || el.id === "retryBtn") return await refresh();
+    if (el.dataset.tab) return go(el.dataset.tab);
+
+    if (el.dataset.gps) {
+      const a = el.dataset.gps;
+      if (a === "start") { gpsStart(); return toast("Sharing your location…"); }
+      if (a === "stop") return gpsStop();
+      if (a === "push") {
+        if (!GPS.last) return toast("No position yet — start sharing first");
+        gpsPush(true);
+        return toast("Sending position…");
+      }
+      if (a === "openme" && GPS.last) {
+        window.open(`https://www.google.com/maps?q=${GPS.last.lat},${GPS.last.lng}`, "_blank", "noopener");
+        return;
+      }
     }
+
+    if (el.dataset.verify) {
+      const oid = el.dataset.verify;
+      const pin = (($("pin-" + oid) || {}).value || "").trim();
+      if (!/^\d{4}$/.test(pin)) return toast("Enter the 4-digit PIN from the customer");
+      el.disabled = true;
+      try {
+        await api(`/api/driver/orders/${oid}/verify`, { method: "POST", body: JSON.stringify({ pin }) });
+        toast(`Order #${oid} delivered!`);
+        await refresh();
+      } catch (err) {
+        el.disabled = false;
+        toast(err.message || "Wrong PIN");
+      }
+    }
+  } catch (err) {
+    toast(err.message || "Error");
   }
 });
 
-loadOrders();
+setInterval(() => { if (GPS.on) renderGpsAge(); }, 5000);
+
+refresh().then(() => { if (GPS.on) gpsStart(); });
 </script>
 </body>
 </html>
-

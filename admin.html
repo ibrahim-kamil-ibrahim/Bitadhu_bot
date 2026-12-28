@@ -3,218 +3,353 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Admin Panel — Dukaana Koo</title>
+<title>Admin Panel — DIRA Market</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root{
-    --bg:var(--tg-theme-bg-color,#0b110e);
-    --card:var(--tg-theme-secondary-bg-color,#131d18);
-    --text:var(--tg-theme-text-color,#ecf3ef);
-    --muted:var(--tg-theme-hint-color,#8fa59a);
-    --accent:var(--tg-theme-button-color,#10b981);
-    --accent-2:#34d399;
-    --accent-text:var(--tg-theme-button-text-color,#042016);
-    --line:rgba(255,255,255,.08);
-    --shadow:0 6px 24px rgba(0,0,0,.28);
+    --bg:#F4F7F5; --surface:#FFFFFF; --ink:#0E1A15; --muted:#5C6E66; --line:#E1E8E4;
+    --accent:#059669; --accent-2:#10B981; --on-accent:#FFFFFF; --tag:#F59E0B; --on-tag:#1F1300; --danger:#DC2626;
+    --shadow:0 4px 18px rgba(14,26,21,.06); --r-card:18px; --r-ctl:12px;
+    --on-surface:#FFFFFF;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0B110E; --surface:#131D18; --ink:#ECF3EF; --muted:#8FA59A; --line:#213028;
+    --accent:#10B981; --accent-2:#34D399; --on-accent:#042016; --tag:#FBBF24; --on-tag:#1F1300; --danger:#F87171;
+    --shadow:0 6px 24px rgba(0,0,0,.32);
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:36px;-webkit-font-smoothing:antialiased}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:16px;line-height:1.45;-webkit-font-smoothing:antialiased}
+  button,input,textarea,select{font:inherit;color:inherit}
+  button{cursor:pointer;border:0;background:none;transition:transform .12s ease,opacity .15s ease,background-color .15s ease}
+  button:active{transform:scale(.97)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding:12px 14px}
-  h1{margin:0 0 10px;font-size:19px;font-weight:800;letter-spacing:-.02em;display:flex;justify-content:space-between;align-items:center}
-  .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+  h1{margin:0 0 10px;font-size:19px;font-weight:800;letter-spacing:-.025em;display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .brand{background:linear-gradient(135deg,var(--ink),var(--accent));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .icon-btn{padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:13px;font-weight:700;box-shadow:var(--shadow)}
+  .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
   .tabs::-webkit-scrollbar{display:none}
-  .tab{flex:1;padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--muted);font-weight:600;font-size:13px;cursor:pointer;text-align:center;white-space:nowrap;transition:.15s ease}
-  .tab.on{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-text);border-color:transparent;font-weight:700;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 28%,transparent)}
-  main{padding:14px;max-width:720px;margin:0 auto}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:11px;box-shadow:var(--shadow)}
+  .tab{flex:none;padding:9px 13px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);font-weight:700;font-size:13px;text-align:center;white-space:nowrap;transition:.15s ease}
+  .tab.on{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);border-color:transparent;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 30%,transparent)}
+  .tab .dot{display:inline-block;min-width:17px;padding:0 5px;margin-left:5px;border-radius:999px;background:var(--tag);color:var(--on-tag);font-size:11px;font-weight:800;line-height:17px;text-align:center}
+  main{padding:14px;max-width:760px;margin:0 auto}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:14px;margin-bottom:11px;box-shadow:var(--shadow)}
   .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
   .chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;padding-bottom:2px;scrollbar-width:none}
   .chips::-webkit-scrollbar{display:none}
-  .chip{padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;transition:.15s ease}
-  .chip.on{background:var(--accent);color:var(--accent-text);border-color:transparent}
-  .badge{font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.03em;background:rgba(255,255,255,.08)}
-  .badge.new{background:rgba(245,158,11,.18);color:#fbbf24}
-  .badge.confirmed{background:rgba(59,130,246,.18);color:#60a5fa}
-  .badge.shipped{background:rgba(168,85,247,.18);color:#c084fc}
-  .badge.delivered,.badge.active{background:rgba(16,185,129,.18);color:#34d399}
-  .badge.cancelled,.badge.unactive{background:rgba(239,68,68,.18);color:#f87171}
+  .chip{padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:12px;font-weight:700;white-space:nowrap;transition:.15s ease}
+  .chip.on{background:var(--accent);color:var(--on-accent);border-color:transparent}
+  .badge{font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.03em;background:color-mix(in srgb,var(--ink) 8%,transparent);white-space:nowrap}
+  .badge.new{background:rgba(245,158,11,.18);color:#B45309}
+  .badge.confirmed{background:rgba(59,130,246,.18);color:#1D4ED8}
+  .badge.shipped{background:rgba(168,85,247,.18);color:#7E22CE}
+  .badge.delivered,.badge.active,.badge.open{background:rgba(16,185,129,.18);color:#047857}
+  .badge.cancelled,.badge.inactive,.badge.closed{background:rgba(239,68,68,.18);color:#B91C1C}
+  .badge.pending{background:rgba(245,158,11,.18);color:#B45309}
+  :root[data-theme="dark"] .badge.new,:root[data-theme="dark"] .badge.pending{color:#FBBF24}
+  :root[data-theme="dark"] .badge.confirmed{color:#60A5FA}
+  :root[data-theme="dark"] .badge.shipped{color:#C084FC}
+  :root[data-theme="dark"] .badge.delivered,:root[data-theme="dark"] .badge.active,:root[data-theme="dark"] .badge.open{color:#34D399}
+  :root[data-theme="dark"] .badge.cancelled,:root[data-theme="dark"] .badge.inactive,:root[data-theme="dark"] .badge.closed{color:#F87171}
   .muted{color:var(--muted);font-size:13px;line-height:1.45}
   .btns{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
-  button.btn{border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--text);padding:8px 11px;border-radius:10px;font-size:12.5px;font-weight:600;cursor:pointer;transition:transform .12s ease,opacity .15s ease}
-  button.btn:active,button.primary:active{transform:scale(.97)}
-  button.btn.pri{background:var(--accent);color:var(--accent-text);border-color:transparent;font-weight:700}
-  button.btn.dan{background:rgba(239,68,68,.15);color:#fca5a5;border-color:rgba(239,68,68,.28)}
-  .primary{width:100%;padding:12px;border:none;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-text);font-weight:800;font-size:14.5px;cursor:pointer;margin-bottom:12px;box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 26%,transparent)}
-  .field{width:100%;padding:11px 12px;border-radius:11px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:14px;margin-top:4px;margin-bottom:10px}
+  button.btn{border:1px solid var(--line);background:color-mix(in srgb,var(--ink) 4%,var(--surface));color:var(--ink);padding:8px 11px;border-radius:var(--r-ctl);font-size:12.5px;font-weight:700;transition:transform .12s ease,opacity .15s ease}
+  button.btn:active{transform:scale(.97)}
+  button.btn.pri{background:var(--accent);color:var(--on-accent);border-color:transparent}
+  button.btn.dan{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
+  .primary{width:100%;padding:13px;border:none;border-radius:var(--r-ctl);background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);font-weight:800;font-size:14.5px;margin-bottom:12px;box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 28%,transparent)}
+  .field{width:100%;padding:11px 13px;border-radius:var(--r-ctl);border:1px solid var(--line);background:var(--bg);font-size:14px;margin-top:4px;margin-bottom:10px;transition:border-color .15s ease}
   .field:focus{border-color:var(--accent);outline:none}
   label{font-size:12px;color:var(--muted);font-weight:700}
-  .thumb{width:58px;height:58px;border-radius:12px;background:#1c2922 center/cover no-repeat;flex:none;border:1px solid var(--line)}
+  .thumb{width:56px;height:56px;border-radius:12px;background:var(--line) center/cover no-repeat;flex:none;border:1px solid var(--line);display:grid;place-items:center;font-size:22px}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  .stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:15px;box-shadow:var(--shadow)}
-  .stat b{font-size:22px;display:block;margin-top:4px;color:var(--accent-2)}
-  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(4px);display:none;align-items:flex-end;justify-content:center;z-index:50}
+  .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:15px;box-shadow:var(--shadow)}
+  .stat b{font-size:22px;display:block;margin-top:4px;color:var(--accent)}
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:none;align-items:flex-end;justify-content:center;z-index:50}
   .modal-bg.on{display:flex}
-  .modal{background:var(--card);border-top:1px solid var(--line);width:100%;max-width:560px;border-radius:22px 22px 0 0;padding:18px 16px 24px;max-height:88vh;overflow-y:auto;box-shadow:0 -10px 40px rgba(0,0,0,.35)}
-  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;border:1px solid rgba(255,255,255,.12);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:.2s;z-index:99}
+  .modal{background:var(--surface);border-top:1px solid var(--line);width:100%;max-width:560px;border-radius:24px 24px 0 0;padding:18px 16px 24px;max-height:88vh;overflow-y:auto;box-shadow:0 -10px 40px rgba(0,0,0,.35)}
+  .modal::before{content:"";display:block;width:38px;height:4px;border-radius:999px;background:var(--line);margin:0 auto 14px}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:700;opacity:0;pointer-events:none;transition:.2s;z-index:99;max-width:90vw;text-align:center}
   .toast.on{opacity:1}
-  a{color:var(--accent-2);text-decoration:none;font-weight:600}
+  a{color:var(--accent);text-decoration:none;font-weight:700}
+  .state{text-align:center;padding:38px 16px;color:var(--muted)}
+  .state .big{font-size:34px;display:block;margin-bottom:8px}
+  .skel{height:96px;border-radius:var(--r-card);background:linear-gradient(90deg,var(--line),var(--surface),var(--line));background-size:200% 100%;animation:sk 1.2s infinite linear;margin-bottom:11px}
+  @keyframes sk{to{background-position:-200% 0}}
+  .search{width:100%;padding:11px 14px;border-radius:var(--r-ctl);border:1px solid var(--line);background:var(--surface);margin-bottom:10px;box-shadow:var(--shadow)}
+  .search:focus{border-color:var(--accent);outline:none}
+  /* support thread */
+  .thread{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;max-height:52vh;overflow-y:auto;padding:4px 2px}
+  .bubble{max-width:82%;padding:9px 13px;border-radius:16px;font-size:14px;white-space:pre-wrap;word-break:break-word}
+  .bubble.customer{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:5px}
+  .bubble.admin{align-self:flex-end;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);border-bottom-right-radius:5px}
+  .bubble time{display:block;font-size:10.5px;opacity:.7;margin-top:3px}
+  .reply-box{display:flex;gap:8px}
+  .reply-box .field{margin:0;flex:1}
+  .reply-box button{padding:0 18px;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent);font-weight:800}
+  .exp{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+  .exp a{flex:1;min-width:104px;text-align:center;padding:11px;border-radius:var(--r-ctl);border:1px solid var(--line);background:var(--surface);font-size:13px;font-weight:700;box-shadow:var(--shadow)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{padding:7px 6px;text-align:left;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .scroll-x{overflow-x:auto}
+  .empty{color:var(--muted);text-align:center;padding:26px 10px;font-size:14px}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <h1><span>⚙️ Admin Panel</span><button class="btn" id="refreshBtn">↻ Refresh</button></h1>
-  <div class="tabs">
+  <h1>
+    <span class="brand">DIRA Market</span>
+    <span style="display:flex;gap:6px">
+      <button class="icon-btn" id="themeBtn" aria-label="Toggle theme">◐</button>
+      <button class="icon-btn" id="refreshBtn">↻ Refresh</button>
+    </span>
+  </h1>
+  <div class="tabs" id="tabs">
     <button class="tab on" data-tab="orders">📦 Orders</button>
     <button class="tab" data-tab="products">🛍️ Products</button>
+    <button class="tab" data-tab="support">💬 Support <span class="dot" id="supDot" hidden>0</span></button>
     <button class="tab" data-tab="drivers">🚚 Drivers</button>
     <button class="tab" data-tab="cities">🏙️ Cities</button>
+    <button class="tab" data-tab="reports">📈 Reports</button>
+    <button class="tab" data-tab="backups">🗄️ Backups</button>
     <button class="tab" data-tab="stats">📊 Stats</button>
   </div>
 </header>
-<main id="app"><div class="muted" style="text-align:center;padding:30px">Loading...</div></main>
+<main id="app"><div class="skel"></div><div class="skel"></div><div class="skel"></div></main>
 <div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 const API_URL = "https://diremarket.onrender.com";
+const CURRENCY = "ETB";
 const tg = window.Telegram && Telegram.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-const money = v => `${Number(v || 0).toLocaleString()} ETB`;
+const money = v => `${Number(v || 0).toLocaleString()} ${CURRENCY}`;
+const initData = () => (tg && tg.initData) ? tg.initData : "";
 
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg;
   t.classList.add("on");
-  setTimeout(() => t.classList.remove("on"), 2200);
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("on"), 2400);
 }
 
 async function api(path, opts = {}) {
-  const headers = Object.assign({
-    "Content-Type": "application/json",
-    "X-Telegram-Init-Data": tg ? tg.initData : ""
-  }, opts.headers || {});
+  const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  const id = initData();
+  if (id) headers["X-Telegram-Init-Data"] = id;
   const res = await fetch(API_URL + path, Object.assign({}, opts, { headers }));
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || "Request failed");
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`);
   return data;
 }
 
-const S = { tab: "orders", filter: "all", orders: [], products: [], drivers: [], cities: [], stats: {} };
+/* ---------------- theme ---------------- */
+function applyTheme(mode) {
+  const dark = mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+let themeMode = localStorage.getItem("dira_theme") || "system";
+applyTheme(themeMode);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (themeMode === "system") applyTheme("system"); });
+$("themeBtn").addEventListener("click", () => {
+  themeMode = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("dira_theme", themeMode);
+  applyTheme(themeMode);
+});
 
-async function loadAll() {
+/* ---------------- state ---------------- */
+const S = {
+  tab: "orders", filter: "all", q: "",
+  orders: [], products: [], drivers: [], cities: [], stats: {}, locations: [], backups: [], report: null,
+  convs: [], convId: null, msgs: [], convSearch: "",
+  from: "", to: "", loaded: {}
+};
+
+function iso(d) { return d.toISOString().slice(0, 10); }
+(function initDates() {
+  const t = new Date(), f = new Date(); f.setDate(f.getDate() - 29);
+  S.to = iso(t); S.from = iso(f);
+})();
+
+function statusBadge(st) {
+  const v = String(st || "").toLowerCase();
+  return `<span class="badge ${esc(v)}">${esc(st || "-")}</span>`;
+}
+
+/* ---------------- loading ---------------- */
+async function loadCore() {
+  const [orders, products, drivers, cities, stats, locations] = await Promise.all([
+    api("/api/admin/orders"), api("/api/admin/products"), api("/api/admin/drivers"),
+    api("/api/admin/cities"), api("/api/admin/stats"), api("/api/admin/drivers/locations").catch(() => []),
+  ]);
+  S.orders = orders; S.products = products; S.drivers = drivers;
+  S.cities = cities; S.stats = stats; S.locations = locations || [];
+}
+
+async function loadTab(tab) {
+  if (tab === "support") {
+    S.convs = await api("/api/admin/support" + (S.convSearch ? `?q=${encodeURIComponent(S.convSearch)}` : ""));
+    const unread = S.convs.reduce((a, c) => a + (Number(c.unread) || 0), 0);
+    $("supDot").hidden = unread === 0;
+    $("supDot").textContent = unread;
+  } else if (tab === "reports") {
+    S.report = await api(`/api/admin/reports?from=${S.from}&to=${S.to}`);
+  } else if (tab === "backups") {
+    S.backups = await api("/api/admin/backups");
+  }
+  S.loaded[tab] = true;
+}
+
+async function refresh(silent) {
+  if (!silent) $("app").innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
   try {
-    const [orders, products, drivers, cities, stats] = await Promise.all([
-      api("/api/admin/orders"),
-      api("/api/admin/products"),
-      api("/api/admin/drivers"),
-      api("/api/admin/cities"),
-      api("/api/admin/stats"),
-    ]);
-    S.orders = orders; S.products = products; S.drivers = drivers; S.cities = cities; S.stats = stats;
+    await loadCore();
+    await loadTab(S.tab);
     render();
   } catch (e) {
-    $("app").innerHTML = `<div class="card"><b>Access denied or error</b><p class="muted">${esc(e.message)}</p></div>`;
+    $("app").innerHTML = `<div class="card"><b>Couldn't load data</b><p class="muted">${esc(e.message)}</p>
+      <div class="btns"><button class="btn pri" id="retryBtn">Try again</button></div></div>`;
+    $("retryBtn").onclick = () => refresh();
   }
 }
 
-function linkify(text) {
-  return esc(text).replace(/(https?:\/\/[^\s)]+)/g, u => `<a href="${u}" target="_blank" rel="noopener">Open Map</a>`);
+async function go(tab) {
+  S.tab = tab;
+  render();
+  if (!S.loaded[tab]) {
+    try { await loadTab(tab); } catch (e) { toast(e.message); }
+  }
+  render();
 }
 
+/* ---------------- render ---------------- */
 function render() {
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab));
-  if (S.tab === "orders") renderOrders();
-  else if (S.tab === "products") renderProducts();
-  else if (S.tab === "drivers") renderDrivers();
-  else if (S.tab === "cities") renderCities();
-  else renderStats();
+  const r = {
+    orders: renderOrders, products: renderProducts, support: renderSupport, drivers: renderDrivers,
+    cities: renderCities, reports: renderReports, backups: renderBackups, stats: renderStats,
+  }[S.tab];
+  r();
 }
 
 function renderOrders() {
   const filters = ["all", "new", "confirmed", "shipped", "delivered", "cancelled"];
-  const list = S.filter === "all" ? S.orders : S.orders.filter(o => (o.status || "").toLowerCase() === S.filter);
+  let list = S.filter === "all" ? S.orders : S.orders.filter(o => String(o.status || "").toLowerCase() === S.filter);
+  if (S.q.trim()) {
+    const n = S.q.trim().toLowerCase();
+    list = list.filter(o => ["order_id", "name", "phone", "address", "items"]
+      .map(k => String(o[k] || "")).join(" ").toLowerCase().includes(n));
+  }
   const drvMap = Object.fromEntries(S.drivers.map(d => [String(d.driver_id), d.name]));
   $("app").innerHTML = `
-    <div class="chips">${filters.map(f => `<button class="chip ${S.filter === f ? "on" : ""}" data-filter="${f}">${esc(f.toUpperCase())}</button>`).join("")}</div>
+    <input class="search" id="orderQ" type="search" placeholder="Search order #, name, phone, address…" value="${esc(S.q)}" autocomplete="off">
+    <div class="chips">${filters.map(f => `<button class="chip ${S.filter === f ? "on" : ""}" data-filter="${f}">${f.toUpperCase()}</button>`).join("")}</div>
     ${list.length ? list.map(o => `
       <div class="card">
-        <div class="row"><b>#${esc(o.order_id)}</b><span class="badge ${esc((o.status || "").toLowerCase())}">${esc(o.status)}</span></div>
-        <div class="muted" style="margin:4px 0">${esc(o.name)} · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a></div>
-        <div style="font-size:13px;margin:4px 0">${linkify(o.address)}</div>
+        <div class="row"><b>#${esc(o.order_id)}</b>${statusBadge(o.status)}</div>
+        <div class="muted" style="margin:5px 0">${esc(o.name)} · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a></div>
+        <div style="font-size:13px;word-break:break-word">${linkify(o.address)}</div>
         <div style="font-size:13px;margin:6px 0">${esc(o.items)} — <b>${money(o.total)}</b></div>
-        <div class="muted">Pay: <b>${esc(o.payment_status)}</b>${o.driver_id ? ` · Driver: <b>${esc(drvMap[o.driver_id] || o.driver_id)}</b>` : ""}${o.delivery_pin ? ` · PIN: <code>${esc(o.delivery_pin)}</code>` : ""}</div>
-        ${o.payment_photo_url ? `<div style="margin-top:8px"><a href="${esc(o.payment_photo_url)}" target="_blank">🖼️ View Payment Screenshot</a></div>` : ""}
+        <div class="muted">Pay: <b>${esc(o.payment_status || "-")}</b>${o.driver_id ? ` · Driver: <b>${esc(drvMap[o.driver_id] || o.driver_id)}</b>` : ""}${o.delivery_pin ? ` · PIN: <code>${esc(o.delivery_pin)}</code>` : ""}</div>
+        ${o.payment_photo_url ? `<div style="margin-top:8px"><a href="${esc(o.payment_photo_url)}" target="_blank" rel="noopener">🖼️ View payment screenshot</a></div>` : ""}
         <div class="btns">
-          <button class="btn" data-ost="${esc(o.order_id)}:confirmed">✅ Confirm</button>
+          <button class="btn pri" data-ost="${esc(o.order_id)}:confirmed">✅ Confirm</button>
           <button class="btn" data-ost="${esc(o.order_id)}:shipped">🚚 Ship</button>
+          <button class="btn" data-ost="${esc(o.order_id)}:delivered">📦 Delivered</button>
           <button class="btn dan" data-ost="${esc(o.order_id)}:cancelled">❌ Cancel</button>
-          <button class="btn pri" data-assign="${esc(o.order_id)}">👤 Assign Driver</button>
-          ${o.payment_photo_url && o.payment_status !== "confirmed" ? `<button class="btn pri" data-pay="${esc(o.order_id)}:confirmed">💳 Confirm Pay</button>` : ""}
+          <button class="btn pri" data-assign="${esc(o.order_id)}">👤 Assign driver</button>
+          ${o.payment_photo_url && o.payment_status !== "confirmed" ? `<button class="btn pri" data-pay="${esc(o.order_id)}:confirmed">💳 Confirm pay</button>` : ""}
         </div>
-      </div>`).join("") : `<div class="card muted">No orders in this filter.</div>`}
+      </div>`).join("") : `<div class="card empty">No orders here yet.</div>`}
   `;
+  const q = $("orderQ");
+  if (q) q.oninput = e => {
+    S.q = e.target.value;
+    renderOrders();
+    const n = $("orderQ");
+    if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch (_) {} }
+  };
+}
+
+function linkify(text) {
+  return esc(text).replace(/(https?:\/\/[^\s)]+)/g, u => `<a href="${u}" target="_blank" rel="noopener">Open map</a>`);
 }
 
 function renderProducts() {
   $("app").innerHTML = `
-    <button class="primary" id="newProdBtn">+ Add Product</button>
+    <button class="primary" id="newProdBtn">+ Add product</button>
     ${S.products.length ? S.products.map(p => `
       <div class="card">
         <div class="row">
-          <div style="display:flex;gap:10px;align-items:center">
-            <div class="thumb" style="${p.image ? `background-image:url('${esc(p.image.split(',')[0].trim())}')` : ""}"></div>
-            <div>
+          <div style="display:flex;gap:10px;align-items:center;min-width:0">
+            <div class="thumb" style="${p.image ? `background-image:url('${esc(String(p.image).split(",")[0].trim())}')` : ""}">${p.image ? "" : "🛍"}</div>
+            <div style="min-width:0">
               <b>${esc(p.name)}</b>
-              <div class="muted">${esc(p.category)} · ${money(p.price)} · Stock: ${p.stock == null ? "∞" : p.stock}</div>
+              <div class="muted">${esc(p.category)} · ${money(p.price)} · Stock: ${p.stock == null ? "∞" : esc(p.stock)}</div>
             </div>
           </div>
-          <span class="badge ${p.active ? "active" : "unactive"}">${p.active ? "Active" : "Unactive"}</span>
+          <span class="badge ${p.active ? "active" : "inactive"}">${p.active ? "Active" : "Inactive"}</span>
         </div>
         <div class="btns">
           <button class="btn pri" data-pedit="${esc(p.id)}">✏️ Edit</button>
-          <button class="btn" data-ptog="${esc(p.id)}">${p.active ? "Deactivate" : "Activate"}</button>
-          <button class="btn dan" data-pdel="${esc(p.id)}">🗑️ Delete</button>
+          <button class="btn" data-ptog="${esc(p.id)}">${p.active ? "Hide" : "Show"}</button>
+          <button class="btn dan" data-pdel="${esc(p.id)}">🗑 Delete</button>
         </div>
-      </div>`).join("") : `<div class="card muted">No products yet.</div>`}
+      </div>`).join("") : `<div class="card empty">No products yet. Add your first one.</div>`}
   `;
 }
 
 function renderDrivers() {
+  const locMap = Object.fromEntries((S.locations || []).map(l => [String(l.driver_id), l]));
   $("app").innerHTML = `
-    <button class="primary" id="newDrvBtn">+ Add Driver</button>
-    ${S.drivers.length ? S.drivers.map(d => `
+    <button class="primary" id="newDrvBtn">+ Add driver</button>
+    ${S.drivers.length ? S.drivers.map(d => {
+      const loc = locMap[String(d.driver_id)];
+      return `
       <div class="card">
         <div class="row">
           <div><b>🚚 ${esc(d.name)}</b><div class="muted">${esc(d.phone)}</div></div>
-          <span class="badge ${d.active ? "active" : "unactive"}">${d.active ? "Active" : "Unactive"}</span>
+          <span class="badge ${d.active ? "active" : "inactive"}">${d.active ? "Active" : "Inactive"}</span>
         </div>
+        ${loc && loc.sharing !== false ? `<div class="muted" style="margin-top:7px">📍 Sharing live location
+          · <a href="https://www.google.com/maps?q=${esc(loc.lat)},${esc(loc.lng)}" target="_blank" rel="noopener">Open map</a></div>` : ""}
         <div class="btns">
           <button class="btn pri" data-dedit="${esc(d.driver_id)}">✏️ Edit</button>
           <button class="btn" data-dtog="${esc(d.driver_id)}">${d.active ? "Deactivate" : "Activate"}</button>
-          <button class="btn dan" data-ddel="${esc(d.driver_id)}">🗑️ Delete</button>
+          <button class="btn dan" data-ddel="${esc(d.driver_id)}">🗑 Delete</button>
         </div>
-      </div>`).join("") : `<div class="card muted">No drivers yet.</div>`}
+      </div>`; }).join("") : `<div class="card empty">No drivers yet.</div>`}
   `;
 }
 
 function renderCities() {
   $("app").innerHTML = `
-    <button class="primary" id="newCityBtn">+ Add City & Delivery Fee</button>
+    <button class="primary" id="newCityBtn">+ Add city & delivery fee</button>
     ${S.cities.length ? S.cities.map(c => `
       <div class="card">
         <div class="row">
-          <div><b>🏙️ ${esc(c.name)}</b><div class="muted">Delivery Fee: <b>${money(c.fee)}</b></div></div>
-          <span class="badge ${c.active ? "active" : "unactive"}">${c.active ? "Active" : "Unactive"}</span>
+          <div><b>🏙️ ${esc(c.name)}</b><div class="muted">Delivery fee: <b>${money(c.fee)}</b></div></div>
+          <span class="badge ${c.active ? "active" : "inactive"}">${c.active ? "Active" : "Inactive"}</span>
         </div>
         <div class="btns">
           <button class="btn pri" data-cedit="${esc(c.id)}">✏️ Edit</button>
           <button class="btn" data-ctog="${esc(c.id)}">${c.active ? "Deactivate" : "Activate"}</button>
-          <button class="btn dan" data-cdel="${esc(c.id)}">🗑️ Delete</button>
+          <button class="btn dan" data-cdel="${esc(c.id)}">🗑 Delete</button>
         </div>
-      </div>`).join("") : `<div class="card muted">No delivery cities yet. Add cities and delivery fees here.</div>`}
+      </div>`).join("") : `<div class="card empty">No delivery cities yet. Add cities and their delivery fees here.</div>`}
   `;
 }
 
@@ -222,93 +357,307 @@ function renderStats() {
   const st = S.stats;
   $("app").innerHTML = `
     <div class="grid2">
-      <div class="stat"><span class="muted">Today Orders</span><b>${st.today_orders || 0}</b></div>
-      <div class="stat"><span class="muted">Today Revenue</span><b>${money(st.today_revenue)}</b></div>
-      <div class="stat"><span class="muted">7-Day Orders</span><b>${st.week_orders || 0}</b></div>
-      <div class="stat"><span class="muted">7-Day Revenue</span><b>${money(st.week_revenue)}</b></div>
+      <div class="stat"><span class="muted">Today orders</span><b>${st.today_orders || 0}</b></div>
+      <div class="stat"><span class="muted">Today revenue</span><b>${money(st.today_revenue)}</b></div>
+      <div class="stat"><span class="muted">7-day orders</span><b>${st.week_orders || 0}</b></div>
+      <div class="stat"><span class="muted">7-day revenue</span><b>${money(st.week_revenue)}</b></div>
     </div>
-    <div class="card" style="margin-top:10px"><span class="muted">Active / Pending Orders:</span> <b>${st.pending_orders || 0}</b></div>
+    <div class="card" style="margin-top:11px"><span class="muted">Active / pending orders:</span> <b>${st.pending_orders || 0}</b></div>
+    <div class="card"><span class="muted">Total products:</span> <b>${S.products.length}</b> ·
+      <span class="muted">Drivers:</span> <b>${S.drivers.length}</b> ·
+      <span class="muted">Cities:</span> <b>${S.cities.length}</b></div>
+    <div class="btns"><button class="btn pri" data-tab="reports">📈 Open full reports</button></div>
   `;
 }
 
+/* ---------------- support ---------------- */
+function renderSupport() {
+  if (S.convId) return renderThread();
+  $("app").innerHTML = `
+    <input class="search" id="convQ" type="search" placeholder="Search by name, username or user id…" value="${esc(S.convSearch)}" autocomplete="off">
+    ${S.convs.length ? S.convs.map(c => `
+      <div class="card" data-conv="${esc(c.id)}" style="cursor:pointer">
+        <div class="row">
+          <div style="min-width:0">
+            <b>${esc(c.first_name || c.username || c.user_id)}</b>
+            <div class="muted">@${esc(c.username || "—")} · ${esc(String(c.updated_at || "").slice(0, 16).replace("T", " "))}</div>
+          </div>
+          <span style="display:flex;gap:6px;align-items:center">
+            ${Number(c.unread) ? `<span class="badge pending">${c.unread} new</span>` : ""}
+            <span class="badge ${esc(String(c.status || "open").toLowerCase())}">${esc(c.status || "open")}</span>
+          </span>
+        </div>
+      </div>`).join("") : `<div class="card empty">No conversations yet. Customers reach you here from the bot.</div>`}
+  `;
+  const q = $("convQ");
+  if (q) q.oninput = debounce(async e => {
+    S.convSearch = e.target.value;
+    try {
+      S.convs = await api("/api/admin/support" + (S.convSearch ? `?q=${encodeURIComponent(S.convSearch)}` : ""));
+      renderSupport();
+      const n = $("convQ");
+      if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch (_) {} }
+    }
+    catch (err) { toast(err.message); }
+  }, 320);
+}
+
+async function openThread(id) {
+  S.convId = id;
+  $("app").innerHTML = '<div class="skel"></div><div class="skel"></div>';
+  try {
+    const d = await api(`/api/admin/support/${id}`);
+    S.conv = d.conversation; S.msgs = d.messages || [];
+    renderThread();
+  } catch (e) { S.convId = null; toast(e.message); renderSupport(); }
+}
+
+function renderThread() {
+  const c = S.conv || {};
+  $("app").innerHTML = `
+    <button class="btn" id="backConv" style="margin-bottom:10px">← All conversations</button>
+    <div class="card">
+      <div class="row">
+        <div><b>${esc(c.first_name || c.username || c.user_id)}</b>
+          <div class="muted">@${esc(c.username || "—")} · user ${esc(c.user_id)}</div></div>
+        <span class="badge ${esc(String(c.status || "open").toLowerCase())}">${esc(c.status || "open")}</span>
+      </div>
+      <div class="btns">
+        <button class="btn pri" data-convst="${esc(c.id)}:open">Reopen</button>
+        <button class="btn" data-convst="${esc(c.id)}:pending">Pending</button>
+        <button class="btn dan" data-convst="${esc(c.id)}:closed">Close</button>
+      </div>
+    </div>
+    <div class="thread">
+      ${S.msgs.length ? S.msgs.map(m => `
+        <div class="bubble ${m.sender === "admin" ? "admin" : "customer"}">${esc(m.text)}
+          <time>${esc(String(m.created_at || "").slice(11, 16))}</time></div>`).join("")
+        : `<div class="empty">No messages yet.</div>`}
+    </div>
+    <div class="reply-box">
+      <input class="field" id="replyIn" placeholder="Type a reply…" autocomplete="off">
+      <button id="sendReply">Send</button>
+    </div>
+    <div class="err" id="replyErr" style="color:var(--danger);font-size:13px;min-height:18px;margin-top:6px"></div>
+  `;
+  const box = $("replyIn");
+  const send = async () => {
+    const text = (box.value || "").trim();
+    if (!text) return;
+    box.disabled = true;
+    try {
+      await api(`/api/admin/support/${S.convId}/reply`, { method: "POST", body: JSON.stringify({ text }) });
+      box.value = "";
+      const d = await api(`/api/admin/support/${S.convId}`);
+      S.conv = d.conversation; S.msgs = d.messages || [];
+      renderThread();
+      $("replyIn").focus();
+    } catch (e) {
+      $("replyErr").textContent = e.message;
+      box.disabled = false;
+    }
+  };
+  $("sendReply").onclick = send;
+  box.onkeydown = e => { if (e.key === "Enter") send(); };
+  $("backConv").onclick = () => { S.convId = null; go("support"); };
+}
+
+/* ---------------- reports ---------------- */
+function renderReports() {
+  const r = S.report;
+  if (!r) { $("app").innerHTML = '<div class="skel"></div><div class="skel"></div>'; return; }
+  const s = r.summary;
+  const exportUrl = f => `${API_URL}/api/admin/reports/export?format=${f}&from=${r.from}&to=${r.to}&initData=${encodeURIComponent(initData())}`;
+  $("app").innerHTML = `
+    <div class="card">
+      <div class="row" style="flex-wrap:wrap;gap:8px">
+        <label style="display:flex;gap:6px;align-items:center">From
+          <input class="field" type="date" id="dFrom" value="${esc(r.from)}" style="margin:0;width:150px"></label>
+        <label style="display:flex;gap:6px;align-items:center">To
+          <input class="field" type="date" id="dTo" value="${esc(r.to)}" style="margin:0;width:150px"></label>
+        <button class="btn pri" id="applyRange">Apply</button>
+      </div>
+      <div class="exp">
+        <a href="${exportUrl("csv")}">⬇ CSV</a>
+        <a href="${exportUrl("xlsx")}">⬇ Excel</a>
+        <a href="${exportUrl("pdf")}">⬇ PDF</a>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="stat"><span class="muted">Orders</span><b>${s.total_orders}</b></div>
+      <div class="stat"><span class="muted">Net revenue</span><b>${money(s.net_revenue)}</b></div>
+      <div class="stat"><span class="muted">Gross revenue</span><b>${money(s.gross_revenue)}</b></div>
+      <div class="stat"><span class="muted">Delivery fees</span><b>${money(s.delivery_fees)}</b></div>
+      <div class="stat"><span class="muted">Delivered</span><b>${s.completed_orders}</b></div>
+      <div class="stat"><span class="muted">Cancelled</span><b>${s.cancelled_orders}</b></div>
+      <div class="stat"><span class="muted">Pending payment</span><b>${s.pending_payments}</b></div>
+      <div class="stat"><span class="muted">Product revenue</span><b>${money(s.product_revenue)}</b></div>
+    </div>
+
+    <div class="card" style="margin-top:11px">
+      <b>Sales by day</b>
+      ${r.daily && r.daily.length ? `<div class="scroll-x" style="margin-top:8px"><table>
+        <thead><tr><th>Date</th><th class="num">Orders</th><th class="num">Revenue</th></tr></thead>
+        <tbody>${r.daily.map(d => `<tr><td>${esc(d.date || d.day)}</td><td class="num">${esc(d.orders ?? d.count ?? 0)}</td><td class="num">${money(d.revenue)}</td></tr>`).join("")}</tbody>
+      </table></div>` : `<div class="empty">No sales in this range.</div>`}
+    </div>
+
+    <div class="card">
+      <b>Top products</b>
+      ${r.top_products && r.top_products.length ? `<div class="scroll-x" style="margin-top:8px"><table>
+        <thead><tr><th>Product</th><th class="num">Qty sold</th></tr></thead>
+        <tbody>${r.top_products.map(p => `<tr><td>${esc(p.name)}</td><td class="num">${esc(p.qty ?? p.quantity ?? 0)}</td></tr>`).join("")}</tbody>
+      </table></div>` : `<div class="empty">Nothing sold in this range.</div>`}
+    </div>
+
+    <div class="card">
+      <b>By city</b>
+      ${r.by_city && r.by_city.length ? `<div class="scroll-x" style="margin-top:8px"><table>
+        <thead><tr><th>City</th><th class="num">Orders</th><th class="num">Revenue</th></tr></thead>
+        <tbody>${r.by_city.map(c => `<tr><td>${esc(c.city)}</td><td class="num">${esc(c.orders ?? c.count ?? 0)}</td><td class="num">${money(c.revenue)}</td></tr>`).join("")}</tbody>
+      </table></div>` : `<div class="empty">No city data.</div>`}
+    </div>
+
+    <div class="card">
+      <b>By status</b>
+      <div class="chips" style="margin-top:9px;margin-bottom:0">
+        ${Object.entries(r.by_status || {}).map(([k, v]) => `<span class="chip">${esc(k)}: <b>${esc(v)}</b></span>`).join("") || `<span class="muted">No data.</span>`}
+      </div>
+    </div>
+  `;
+  $("applyRange").onclick = async () => {
+    S.from = $("dFrom").value; S.to = $("dTo").value;
+    if (!S.from || !S.to) return toast("Pick both dates");
+    S.loaded.reports = false;
+    try { await loadTab("reports"); renderReports(); } catch (e) { toast(e.message); }
+  };
+}
+
+/* ---------------- backups ---------------- */
+function renderBackups() {
+  $("app").innerHTML = `
+    <button class="primary" id="runBackup">🗄 Run backup now</button>
+    ${S.backups.length ? S.backups.map(b => `
+      <div class="card">
+        <div class="row"><b>${esc(String(b.id || "").slice(0, 8))}</b>
+          <span class="badge ${b.status === "success" ? "delivered" : b.status === "failed" ? "cancelled" : "pending"}">${esc(b.status)}</span></div>
+        <div class="muted" style="margin-top:5px">
+          ${esc(String(b.created_at || "").slice(0, 19).replace("T", " "))} ·
+          ${b.size_bytes ? Math.round(Number(b.size_bytes) / 1024) + " KB" : "—"} ·
+          by ${esc(b.triggered_by || "auto")}
+        </div>
+        ${b.checksum ? `<div class="muted" style="word-break:break-all">sha256: ${esc(String(b.checksum).slice(0, 24))}…</div>` : ""}
+      </div>`).join("") : `<div class="card empty">No backups yet. Configure <code>BACKUP_BUCKET</code> on the service to enable them.</div>`}
+  `;
+  $("runBackup").onclick = async () => {
+    const btn = $("runBackup");
+    btn.disabled = true; btn.textContent = "Backing up…";
+    try {
+      const r = await api("/api/admin/backups", { method: "POST" });
+      toast(`Backup started: ${String(r.backup_id).slice(0, 8)}`);
+      S.backups = await api("/api/admin/backups");
+      renderBackups();
+    } catch (e) { toast(e.message); }
+    finally { btn.disabled = false; btn.textContent = "🗄 Run backup now"; }
+  };
+}
+
+/* ---------------- modals ---------------- */
 function openModal(html) { $("modal").innerHTML = html; $("modalBg").classList.add("on"); }
 function closeModal() { $("modalBg").classList.remove("on"); }
+$("modalBg").addEventListener("click", e => { if (e.target === $("modalBg")) closeModal(); });
 
 function openProductForm(p = {}) {
   openModal(`
-    <h3 style="margin-top:0">${p.id ? "Edit Product" : "Add Product"}</h3>
+    <h3 style="margin-top:0">${p.id ? "Edit product" : "Add product"}</h3>
     <label>Name</label><input class="field" id="pName" value="${esc(p.name || "")}">
     <label>Category</label><input class="field" id="pCat" value="${esc(p.category || "")}">
-    <label>Price (ETB)</label><input class="field" id="pPrice" type="number" step="0.01" value="${esc(p.price ?? "")}">
-    <label>Image URL / Telegram file_id</label><input class="field" id="pImg" value="${esc(p.raw_image || "")}">
+    <label>Price (${CURRENCY})</label><input class="field" id="pPrice" type="number" step="0.01" value="${esc(p.price ?? "")}">
+    <label>Image URL / Telegram file_id</label><input class="field" id="pImg" value="${esc(p.raw_image || p.image || "")}">
     <label>Description</label><textarea class="field" id="pDesc" rows="2">${esc(p.description || "")}</textarea>
     <label>Stock (leave blank for unlimited)</label><input class="field" id="pStock" type="number" value="${p.stock == null ? "" : esc(p.stock)}">
-    <button class="primary" id="saveProdBtn" data-pid="${esc(p.id || "")}">Save Product</button>
-    <button class="btn" style="width:100%" onclick="closeModal()">Cancel</button>
+    <button class="primary" id="saveProdBtn" data-pid="${esc(p.id || "")}">Save product</button>
+    <button class="btn" style="width:100%" id="cancelBtn">Cancel</button>
   `);
+  $("cancelBtn").onclick = closeModal;
 }
 
 function openDriverForm(d = {}) {
   openModal(`
-    <h3 style="margin-top:0">${d.driver_id ? "Edit Driver" : "Add Driver"}</h3>
-    <label>Full Name</label><input class="field" id="dName" placeholder="e.g. Abebe Kebede" value="${esc(d.name || "")}">
-    <label>Phone Number</label><input class="field" id="dPhone" type="tel" placeholder="0911223344" value="${esc(d.phone || "")}">
-    <button class="primary" id="saveDrvBtn" data-did="${esc(d.driver_id || "")}">Save Driver</button>
-    <button class="btn" style="width:100%" onclick="closeModal()">Cancel</button>
+    <h3 style="margin-top:0">${d.driver_id ? "Edit driver" : "Add driver"}</h3>
+    <label>Full name</label><input class="field" id="dName" placeholder="e.g. Abebe Kebede" value="${esc(d.name || "")}">
+    <label>Phone number</label><input class="field" id="dPhone" type="tel" placeholder="0911223344" value="${esc(d.phone || "")}">
+    <button class="primary" id="saveDrvBtn" data-did="${esc(d.driver_id || "")}">Save driver</button>
+    <button class="btn" style="width:100%" id="cancelBtn">Cancel</button>
   `);
+  $("cancelBtn").onclick = closeModal;
 }
 
 function openCityForm(c = {}) {
   openModal(`
-    <h3 style="margin-top:0">${c.id ? "Edit City" : "Add City"}</h3>
-    <label>City / Area Name</label><input class="field" id="cName" placeholder="e.g. Harar, Dire Dawa, Addis Ababa" value="${esc(c.name || "")}">
-    <label>Delivery Fee (ETB)</label><input class="field" id="cFee" type="number" step="0.01" placeholder="e.g. 100" value="${c.fee ?? ""}">
-    <button class="primary" id="saveCityBtn" data-cid="${esc(c.id || "")}">Save City</button>
-    <button class="btn" style="width:100%" onclick="closeModal()">Cancel</button>
+    <h3 style="margin-top:0">${c.id ? "Edit city" : "Add city"}</h3>
+    <label>City / area name</label><input class="field" id="cName" placeholder="e.g. Harar, Dire Dawa, Addis Ababa" value="${esc(c.name || "")}">
+    <label>Delivery fee (${CURRENCY})</label><input class="field" id="cFee" type="number" step="0.01" placeholder="e.g. 100" value="${c.fee ?? ""}">
+    <button class="primary" id="saveCityBtn" data-cid="${esc(c.id || "")}">Save city</button>
+    <button class="btn" style="width:100%" id="cancelBtn">Cancel</button>
   `);
+  $("cancelBtn").onclick = closeModal;
 }
 
 function openAssignModal(oid) {
   const active = S.drivers.filter(d => d.active);
   openModal(`
-    <h3 style="margin-top:0">Assign Driver to #${esc(oid)}</h3>
-    ${active.length ? active.map(d => `<button class="primary" data-doassign="${esc(oid)}:${esc(d.driver_id)}">🚚 ${esc(d.name)} (${esc(d.phone)})</button>`).join("") : `<p class="muted">No active drivers. Add one in the Drivers tab first.</p>`}
-    <button class="btn" style="width:100%" onclick="closeModal()">Cancel</button>
+    <h3 style="margin-top:0">Assign driver to #${esc(oid)}</h3>
+    ${active.length ? active.map(d => `<button class="primary" data-doassign="${esc(oid)}:${esc(d.driver_id)}">🚚 ${esc(d.name)} (${esc(d.phone)})</button>`).join("")
+      : `<p class="muted">No active drivers. Add one in the Drivers tab first.</p>`}
+    <button class="btn" style="width:100%" id="cancelBtn">Cancel</button>
   `);
+  $("cancelBtn").onclick = closeModal;
 }
 
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+/* ---------------- events ---------------- */
 document.addEventListener("click", async e => {
-  if (e.target === $("modalBg")) return closeModal();
-  const el = e.target.closest("[data-tab],[data-filter],[data-ost],[data-assign],[data-doassign],[data-pay],[data-pedit],[data-ptog],[data-pdel],[data-dedit],[data-dtog],[data-ddel],[data-cedit],[data-ctog],[data-cdel],#refreshBtn,#newProdBtn,#saveProdBtn,#newDrvBtn,#saveDrvBtn,#newCityBtn,#saveCityBtn");
+  const el = e.target.closest("[data-tab],[data-filter],[data-ost],[data-assign],[data-doassign],[data-pay],[data-pedit],[data-ptog],[data-pdel],[data-dedit],[data-dtog],[data-ddel],[data-cedit],[data-ctog],[data-cdel],[data-conv],[data-convst],#refreshBtn,#newProdBtn,#saveProdBtn,#newDrvBtn,#saveDrvBtn,#newCityBtn,#saveCityBtn");
   if (!el) return;
   try {
-    if (el.id === "refreshBtn") return await loadAll();
-    if (el.dataset.tab) { S.tab = el.dataset.tab; return render(); }
+    if (el.id === "refreshBtn") return await refresh(true);
+    if (el.dataset.tab) return go(el.dataset.tab);
     if (el.dataset.filter) { S.filter = el.dataset.filter; return renderOrders(); }
+
     if (el.dataset.ost) {
       const [oid, st] = el.dataset.ost.split(":");
       await api(`/api/admin/orders/${oid}/status`, { method: "POST", body: JSON.stringify({ status: st }) });
-      toast(`Order #${oid} -> ${st}`);
-      return await loadAll();
+      toast(`#${oid} → ${st}`);
+      return await refresh(true);
     }
     if (el.dataset.assign) return openAssignModal(el.dataset.assign);
     if (el.dataset.doassign) {
       const [oid, did] = el.dataset.doassign.split(":");
       await api(`/api/admin/orders/${oid}/assign`, { method: "POST", body: JSON.stringify({ driver_id: did }) });
-      closeModal(); toast("Driver assigned!");
-      return await loadAll();
+      closeModal(); toast("Driver assigned");
+      return await refresh(true);
     }
     if (el.dataset.pay) {
       const [oid, st] = el.dataset.pay.split(":");
       await api(`/api/admin/orders/${oid}/payment`, { method: "POST", body: JSON.stringify({ status: st }) });
       toast("Payment updated");
-      return await loadAll();
+      return await refresh(true);
     }
+
+    if (el.dataset.conv) return openThread(el.dataset.conv);
+    if (el.dataset.convst) {
+      const [cid, st] = el.dataset.convst.split(":");
+      await api(`/api/admin/support/${cid}/status`, { method: "POST", body: JSON.stringify({ status: st }) });
+      toast(`Conversation → ${st}`);
+      const d = await api(`/api/admin/support/${cid}`);
+      S.conv = d.conversation; S.msgs = d.messages || [];
+      return renderThread();
+    }
+
     if (el.id === "newProdBtn") return openProductForm();
-    if (el.dataset.pedit) {
-      const p = S.products.find(x => x.id === el.dataset.pedit);
-      return openProductForm(p || {});
-    }
+    if (el.dataset.pedit) return openProductForm(S.products.find(x => x.id === el.dataset.pedit) || {});
     if (el.id === "saveProdBtn") {
       const stockRaw = $("pStock").value.trim();
       await api("/api/admin/products", {
@@ -321,70 +670,66 @@ document.addEventListener("click", async e => {
           image: $("pImg").value.trim(),
           description: $("pDesc").value.trim(),
           stock: stockRaw === "" ? null : parseInt(stockRaw, 10),
-        })
+        }),
       });
-      closeModal(); toast("Product saved!");
-      return await loadAll();
+      closeModal(); toast("Product saved");
+      return await refresh(true);
     }
     if (el.dataset.ptog) {
       await api(`/api/admin/products/${el.dataset.ptog}/toggle`, { method: "POST" });
-      toast("Product updated"); return await loadAll();
+      toast("Product updated"); return await refresh(true);
     }
     if (el.dataset.pdel) {
-      if (!confirm("Delete this product?")) return;
+      if (!confirm("Delete this product? This cannot be undone.")) return;
       await api(`/api/admin/products/${el.dataset.pdel}`, { method: "DELETE" });
-      toast("Product deleted"); return await loadAll();
+      toast("Product deleted"); return await refresh(true);
     }
+
     if (el.id === "newDrvBtn") return openDriverForm();
-    if (el.dataset.dedit) {
-      const d = S.drivers.find(x => String(x.driver_id) === String(el.dataset.dedit));
-      return openDriverForm(d || {});
-    }
+    if (el.dataset.dedit) return openDriverForm(S.drivers.find(x => String(x.driver_id) === String(el.dataset.dedit)) || {});
     if (el.id === "saveDrvBtn") {
       const did = el.dataset.did || "";
-      const path = did ? `/api/admin/drivers/${did}` : "/api/admin/drivers";
-      await api(path, { method: "POST", body: JSON.stringify({ name: $("dName").value.trim(), phone: $("dPhone").value.trim() }) });
-      closeModal(); toast(did ? "Driver updated!" : "Driver added!");
-      return await loadAll();
+      await api(did ? `/api/admin/drivers/${did}` : "/api/admin/drivers", {
+        method: "POST", body: JSON.stringify({ name: $("dName").value.trim(), phone: $("dPhone").value.trim() }),
+      });
+      closeModal(); toast(did ? "Driver updated" : "Driver added");
+      return await refresh(true);
     }
     if (el.dataset.dtog) {
       await api(`/api/admin/drivers/${el.dataset.dtog}/toggle`, { method: "POST" });
-      toast("Driver updated"); return await loadAll();
+      toast("Driver updated"); return await refresh(true);
     }
     if (el.dataset.ddel) {
       if (!confirm("Delete this driver?")) return;
       await api(`/api/admin/drivers/${el.dataset.ddel}`, { method: "DELETE" });
-      toast("Driver deleted"); return await loadAll();
+      toast("Driver deleted"); return await refresh(true);
     }
+
     if (el.id === "newCityBtn") return openCityForm();
-    if (el.dataset.cedit) {
-      const c = S.cities.find(x => String(x.id) === String(el.dataset.cedit));
-      return openCityForm(c || {});
-    }
+    if (el.dataset.cedit) return openCityForm(S.cities.find(x => String(x.id) === String(el.dataset.cedit)) || {});
     if (el.id === "saveCityBtn") {
       await api("/api/admin/cities", {
         method: "POST",
-        body: JSON.stringify({ id: el.dataset.cid || "", name: $("cName").value.trim(), fee: Number($("cFee").value || 0) })
+        body: JSON.stringify({ id: el.dataset.cid || "", name: $("cName").value.trim(), fee: Number($("cFee").value || 0) }),
       });
-      closeModal(); toast("City saved!");
-      return await loadAll();
+      closeModal(); toast("City saved");
+      return await refresh(true);
     }
     if (el.dataset.ctog) {
       await api(`/api/admin/cities/${el.dataset.ctog}/toggle`, { method: "POST" });
-      toast("City updated"); return await loadAll();
+      toast("City updated"); return await refresh(true);
     }
     if (el.dataset.cdel) {
       if (!confirm("Delete this city?")) return;
       await api(`/api/admin/cities/${el.dataset.cdel}`, { method: "DELETE" });
-      toast("City deleted"); return await loadAll();
+      toast("City deleted"); return await refresh(true);
     }
   } catch (err) {
     toast(err.message || "Error");
   }
 });
 
-loadAll();
+refresh();
 </script>
 </body>
 </html>
-

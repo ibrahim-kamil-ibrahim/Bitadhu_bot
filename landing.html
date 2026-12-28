@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Crect%20width='64'%20height='64'%20rx='14'%20fill='%23059669'/%3E%3Ctext%20x='32'%20y='45'%20font-size='38'%20font-weight='800'%20font-family='sans-serif'%20fill='%23ffffff'%20text-anchor='middle'%3ED%3C/text%3E%3C/svg%3E">
+<title>DIRA Market — Telegram shop</title>
+<meta name="description" content="DIRA Market is a shop that runs inside Telegram. Browse live prices, order in seconds and pay with Telebirr or CBE Birr.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<script>try{var mq0=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)");document.documentElement.setAttribute("data-theme",mq0&&mq0.matches?"dark":"light")}catch(e){}</script>
+<style>
+:root{
+  --bg:#F4F7F5; --surface:#FFFFFF; --ink:#0E1A15; --muted:#5C6E66; --line:#E1E8E4;
+  --accent:#059669; --accent-2:#10B981; --on-accent:#FFFFFF; --tag:#F59E0B; --on-tag:#1F1300; --danger:#DC2626;
+  --shadow:0 4px 18px rgba(14,26,21,.06);
+  --r-card:18px; --r-ctl:12px;
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+:root[data-theme="dark"]{
+  --bg:#0B110E; --surface:#131D18; --ink:#ECF3EF; --muted:#8FA59A; --line:#213028;
+  --accent:#10B981; --accent-2:#34D399; --on-accent:#042016; --tag:#FBBF24; --on-tag:#1F1300; --danger:#F87171;
+  --shadow:0 6px 24px rgba(0,0,0,.32);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:16px;line-height:1.5;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;transition:transform .12s ease,opacity .15s ease,background-color .15s ease}
+button:active{transform:scale(.97)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.wrap{max-width:680px;margin:0 auto;padding:0 18px}
+
+/* header */
+.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.top-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 0}
+.brand{font-size:22px;font-weight:800;letter-spacing:-.025em;text-decoration:none;
+  background:linear-gradient(135deg,var(--ink),var(--accent));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.langsw{display:flex;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px;box-shadow:var(--shadow)}
+.langsw button{padding:6px 10px;border-radius:999px;font-size:12.5px;font-weight:700;letter-spacing:.03em;color:var(--muted)}
+.langsw button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;font-weight:700;
+  border-radius:var(--r-ctl);transition:transform .12s ease,box-shadow .15s ease,background-color .15s ease,border-color .15s ease}
+.btn:active{transform:scale(.97)}
+.btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);
+  padding:14px 20px;font-size:15.5px;box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 28%,transparent)}
+.btn-primary:hover{box-shadow:0 6px 18px color-mix(in srgb,var(--accent) 36%,transparent)}
+.btn-sm{padding:9px 13px;font-size:13.5px}
+.btn-ghost{background:var(--surface);color:var(--ink);border:1px solid var(--line);padding:13px 18px;font-size:15px;box-shadow:var(--shadow)}
+.btn-ghost:hover{border-color:var(--accent)}
+.btn .ic{width:17px;height:17px;fill:currentColor;flex:none}
+
+/* hero */
+.hero{position:relative;padding:44px 0 8px;overflow:hidden}
+.hero::before{content:"";position:absolute;left:50%;top:-220px;width:760px;height:420px;transform:translateX(-50%);
+  background:radial-gradient(closest-side,color-mix(in srgb,var(--accent) 16%,transparent),transparent);pointer-events:none}
+.hero>*{position:relative}
+.eyebrow{display:inline-block;font-size:12.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.hero h1{margin:10px 0 6px;font-size:clamp(34px,8vw,52px);font-weight:800;letter-spacing:-.035em;line-height:1.05}
+.tagline{margin:0;max-width:34ch;font-size:clamp(16px,4.4vw,19px);color:var(--muted)}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.live{display:inline-flex;align-items:center;gap:7px;margin-top:18px;background:var(--tag);color:var(--on-tag);
+  font-weight:700;font-size:13px;padding:6px 13px;border-radius:999px;box-shadow:0 3px 10px rgba(0,0,0,.18)}
+.live .dot{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.75;flex:none}
+
+/* sections */
+section{padding:30px 0 4px}
+.sec-h{display:flex;align-items:center;gap:10px;margin:0 0 4px}
+.sec-h::before{content:"";width:22px;height:7px;border-radius:999px;background:var(--tag);flex:none}
+.sec-h h2{margin:0;font-size:clamp(20px,5vw,24px);font-weight:800;letter-spacing:-.02em}
+.sec-sub{margin:0 0 6px;color:var(--muted);font-size:14.5px}
+
+/* steps */
+.steps{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px}
+.steps li{display:flex;gap:13px;align-items:flex-start;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-card);padding:15px;box-shadow:var(--shadow)}
+.num{flex:none;width:30px;height:30px;border-radius:999px;background:var(--tag);color:var(--on-tag);
+  font-weight:800;font-size:14.5px;display:grid;place-items:center;box-shadow:0 3px 8px rgba(0,0,0,.16)}
+.steps b{display:block;font-size:15.5px;font-weight:700}
+.steps p{margin:3px 0 0;color:var(--muted);font-size:14.5px}
+
+/* feature grid */
+.grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
+@media(min-width:620px){.grid{grid-template-columns:1fr 1fr}}
+.feat{display:block;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);
+  padding:16px;box-shadow:var(--shadow);text-decoration:none;transition:transform .14s ease,border-color .15s ease,box-shadow .15s ease}
+a.feat:hover,article.feat:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));
+  box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 12%,transparent)}
+.feat .mark{display:block;width:26px;height:6px;border-radius:999px;background:var(--tag);margin-bottom:11px}
+.feat h3{margin:0 0 4px;font-size:15.5px;font-weight:700;letter-spacing:-.01em}
+.feat p{margin:0;color:var(--muted);font-size:14px}
+.feat .go{display:inline-flex;align-items:center;gap:6px;margin-top:11px;font-weight:700;font-size:14px;color:var(--accent)}
+.feat .go::after{content:"\2192";transition:transform .15s ease}
+a.feat:hover .go::after{transform:translateX(3px)}
+
+/* footer */
+.foot{margin-top:34px;border-top:1px solid var(--line);background:var(--surface);padding:22px 0 calc(26px + var(--safe-b))}
+.foot .brand{font-size:19px}
+.foot-links{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:10px;font-size:14.5px}
+.foot-links a{font-weight:700;color:var(--accent);text-decoration:none}
+.foot-links a:hover{text-decoration:underline}
+.foot p{margin:10px 0 0;color:var(--muted);font-size:13.5px}
+
+.rise{animation:rise .42s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:560px){
+  .tools{width:100%;justify-content:space-between}
+  .tools .btn{flex:1}
+  .hero{padding-top:32px}
+  .cta .btn{width:100%}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="https://t.me/dire_marketBot">DIRA Market</a>
+    <div class="tools">
+      <div class="langsw" role="group" aria-label="Choose language" data-i18n-aria="langAria">
+        <button type="button" data-lang="en" aria-pressed="true" aria-label="English" data-i18n-aria="lang_en">EN</button>
+        <button type="button" data-lang="om" aria-pressed="false" aria-label="Afaan Oromoo" data-i18n-aria="lang_om">OM</button>
+        <button type="button" data-lang="am" aria-pressed="false" aria-label="Amharic" data-i18n-aria="lang_am">AM</button>
+        <button type="button" data-lang="so" aria-pressed="false" aria-label="Somali" data-i18n-aria="lang_so">SO</button>
+      </div>
+      <a class="btn btn-primary btn-sm" href="https://t.me/dire_marketBot" data-i18n="navOpen">Open in Telegram</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero rise" aria-labelledby="h1">
+    <span class="eyebrow" data-i18n="heroEyebrow">Telegram shop</span>
+    <h1 id="h1">DIRA Market</h1>
+    <p class="tagline" data-i18n="heroTagline">Fresh prices, fast orders — all inside Telegram.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://t.me/dire_marketBot">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.9 4.3 18.7 19.4c-.24 1.07-.88 1.33-1.78.83l-4.9-3.6-2.36 2.27c-.26.26-.48.48-.99.48l.35-5 9.1-8.22c.4-.35-.08-.54-.61-.2L6.24 12.9 1.4 11.38c-1.05-.33-1.07-1.05.22-1.55L20.55 2.7c.87-.32 1.64.2 1.35 1.6z"/></svg>
+        <span data-i18n="navOpen">Open in Telegram</span>
+      </a>
+      <a class="btn btn-ghost" href="https://ibrahim-kamil-ibrahim.github.io/Bitadhu_bot/" data-i18n="heroSecondary">Browse the shop</a>
+    </div>
+    <p class="live" id="live"><span class="dot" aria-hidden="true"></span><span>Live: DIRA Market · prices in ETB</span></p>
+  </section>
+
+  <section aria-labelledby="howH">
+    <div class="sec-h"><h2 id="howH" data-i18n="howTitle">How it works</h2></div>
+    <ol class="steps">
+      <li>
+        <span class="num" aria-hidden="true">1</span>
+        <div><b data-i18n="s1t">Open the bot</b><p data-i18n="s1d">Start @dire_marketBot in Telegram — nothing to install.</p></div>
+      </li>
+      <li>
+        <span class="num" aria-hidden="true">2</span>
+        <div><b data-i18n="s2t">Browse and add</b><p data-i18n="s2d">Check live prices and add what you want to your cart.</p></div>
+      </li>
+      <li>
+        <span class="num" aria-hidden="true">3</span>
+        <div><b data-i18n="s3t">Place the order</b><p data-i18n="s3d">Pick your delivery city or choose pickup at the shop.</p></div>
+      </li>
+      <li>
+        <span class="num" aria-hidden="true">4</span>
+        <div><b data-i18n="s4t">Pay and get it</b><p data-i18n="s4d">Send a Telebirr or CBE Birr screenshot and we bring it to you.</p></div>
+      </li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="featH">
+    <div class="sec-h"><h2 id="featH" data-i18n="featTitle">What you can do</h2></div>
+    <div class="grid">
+      <article class="feat"><span class="mark" aria-hidden="true"></span><h3 data-i18n="f1t">Live prices</h3><p data-i18n="f1d">Every item shows its price as it is today.</p></article>
+      <article class="feat"><span class="mark" aria-hidden="true"></span><h3 data-i18n="f2t">Order in seconds</h3><p data-i18n="f2d">A few taps and your order is placed.</p></article>
+      <article class="feat"><span class="mark" aria-hidden="true"></span><h3 data-i18n="f3t">Track your orders</h3><p data-i18n="f3d">See the status of any order, any time.</p></article>
+      <article class="feat"><span class="mark" aria-hidden="true"></span><h3 data-i18n="f4t">Delivery or pickup</h3><p data-i18n="f4d">We deliver to your city, or you collect at the shop.</p></article>
+      <article class="feat"><span class="mark" aria-hidden="true"></span><h3 data-i18n="f5t">Telebirr or CBE Birr</h3><p data-i18n="f5d">Send your payment screenshot right inside the bot.</p></article>
+      <article class="feat"><span class="mark" aria-hidden="true"></span><h3 data-i18n="f6t">Chat with support</h3><p data-i18n="f6d">Ask anything — a real person replies.</p></article>
+    </div>
+  </section>
+
+  <section aria-labelledby="staffH">
+    <div class="sec-h"><h2 id="staffH" data-i18n="staffTitle">For staff</h2></div>
+    <p class="sec-sub" data-i18n="staffSub">Tools for the DIRA Market team.</p>
+    <div class="grid">
+      <a class="feat" href="https://ibrahim-kamil-ibrahim.github.io/Bitadhu_bot/admin.html">
+        <span class="mark" aria-hidden="true"></span>
+        <h3 data-i18n="adminT">Admin panel</h3>
+        <p data-i18n="adminD">Manage products, orders and prices.</p>
+        <span class="go" data-i18n="staffOpen">Open</span>
+      </a>
+      <a class="feat" href="https://ibrahim-kamil-ibrahim.github.io/Bitadhu_bot/driver.html">
+        <span class="mark" aria-hidden="true"></span>
+        <h3 data-i18n="driverT">Driver app</h3>
+        <p data-i18n="driverD">See deliveries and update their status.</p>
+        <span class="go" data-i18n="staffOpen">Open</span>
+      </a>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span class="brand">DIRA Market</span>
+    <div class="foot-links">
+      <a href="https://t.me/dire_marketBot">@dire_marketBot</a>
+      <a href="https://ibrahim-kamil-ibrahim.github.io/Bitadhu_bot/" data-i18n="heroSecondary">Browse the shop</a>
+      <a href="https://t.me/dire_marketBot" data-i18n="navOpen">Open in Telegram</a>
+    </div>
+    <p data-i18n="footNote">DIRA Market runs inside Telegram.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var API = "https://diremarket.onrender.com";
+  var LANGS = ["en", "om", "am", "so"];
+  var STORE_KEY = "dira_lang";
+  var FALLBACK_SHOP = "DIRA Market";
+  var FALLBACK_CURRENCY = "ETB";
+
+  /* ---------------- translations ---------------- */
+  var I18N = {
+    en: {
+      docTitle: "DIRA Market — Telegram shop",
+      docDesc: "DIRA Market is a shop that runs inside Telegram. Browse live prices, order in seconds and pay with Telebirr or CBE Birr.",
+      navOpen: "Open in Telegram",
+      langAria: "Choose language",
+      lang_en: "English", lang_om: "Afaan Oromoo", lang_am: "Amharic", lang_so: "Somali",
+      heroEyebrow: "Telegram shop",
+      heroTagline: "Fresh prices, fast orders — all inside Telegram.",
+      heroSecondary: "Browse the shop",
+      liveLine: "Live: {name} · prices in {currency}",
+      howTitle: "How it works",
+      s1t: "Open the bot", s1d: "Start @dire_marketBot in Telegram — nothing to install.",
+      s2t: "Browse and add", s2d: "Check live prices and add what you want to your cart.",
+      s3t: "Place the order", s3d: "Pick your delivery city or choose pickup at the shop.",
+      s4t: "Pay and get it", s4d: "Send a Telebirr or CBE Birr screenshot and we bring it to you.",
+      featTitle: "What you can do",
+      f1t: "Live prices", f1d: "Every item shows its price as it is today.",
+      f2t: "Order in seconds", f2d: "A few taps and your order is placed.",
+      f3t: "Track your orders", f3d: "See the status of any order, any time.",
+      f4t: "Delivery or pickup", f4d: "We deliver to your city, or you collect at the shop.",
+      f5t: "Telebirr or CBE Birr", f5d: "Send your payment screenshot right inside the bot.",
+      f6t: "Chat with support", f6d: "Ask anything — a real person replies.",
+      staffTitle: "For staff", staffSub: "Tools for the DIRA Market team.",
+      adminT: "Admin panel", adminD: "Manage products, orders and prices.",
+      driverT: "Driver app", driverD: "See deliveries and update their status.",
+      staffOpen: "Open",
+      footNote: "DIRA Market runs inside Telegram."
+    },
+    om: {
+      docTitle: "DIRA Market — Dukaan Telegram",
+      docDesc: "DIRA Market dukaan Telegram keessatti hojjetamaa jira. Oomisha barbaadi, ajajni saffisaa kennee, Telebirr/CBE Birr kaffaltii.",
+      navOpen: "Telegram keessatti banii",
+      langAria: "Afaan filadhu",
+      lang_en: "English", lang_om: "Afaan Oromoo", lang_am: "Amharic", lang_so: "Somali",
+      heroEyebrow: "Dukaan Telegram",
+      heroTagline: "Gatiilee haaraa, ajajni saffisaa — hundi Telegram keessatti.",
+      heroSecondary: "Dukaana ilaali",
+      liveLine: "Kan noo jiru: {name} · gatiin {currency}",
+      howTitle: "Akkaataa itti hojjetu",
+      s1t: "Bota bani", s1d: "Telegram keessatti @dire_marketBot bilisi — app hin barbaachisu.",
+      s2t: "Barbaadi, ida'i", s2d: "Gatiilee haaraa eegi, wanttuu barbaaddan kaartiitti ida'i.",
+      s3t: "Ajaja kennee", s3d: "Naannoo geejjibaa filadhu ykn fudhisa dukaanii filadhu.",
+      s4t: "Kaffaltii, sana booda", s4d: "Suuraa kaffaltii Telebirr/CBE Birr ergi, wantiin gara keessatti ni dhufa.",
+      featTitle: "Maalumaan dandamee",
+      f1t: "Gatiilee haaraa", f1d: "Wanti filattan gatiin isaa yeroo tinganu qaba.",
+      f2t: "Ajajni saffisaa", f2d: "Garaan muraasaan ajajni kee ni xaxama.",
+      f3t: "Ajaja kee hordofaa", f3d: "Haala ajajaa yeroo hunda ilaali.",
+      f4t: "Geejjii ykn fudhii", f4d: "Naannoo keessatti geejjii deemaa, ykn dukaanii irratti fudhadi.",
+      f5t: "Telebirr / CBE Birr", f5d: "Suuraa kaffaltii botichi keessatti ergi.",
+      f6t: "Deeggarsatti haasaa", f6d: "Waan gaheenyaan gaafadhu — namni dhugaa deebisa.",
+      staffTitle: "Hojijetaotaaf", staffSub: "Meeshaa garee DIRA Market ta'u.",
+      adminT: "Panel Admin", adminD: "Oomisha, ajajaa fi gatiiyya tooffaa.",
+      driverT: "App geejjii", driverD: "Geejjiiwwan hordofi, haala isaanii haaraa godhi.",
+      staffOpen: "Bani",
+      footNote: "DIRA Market Telegram keessatti hojjetamaa jira."
+    },
+    am: {
+      docTitle: "ዲራ ማርኬት — የቴሌግራም ሱቅ",
+      docDesc: "ዲራ ማርኬት በቴሌግራም ውስጥ የሚሰራ ሱቅ ነው። ቀጥታ ዋጋ ይመልከቱ፣ በፍጥነት ትዕዛዝ ይስጡ፣ በቴሌብር ወይም በሲቢ ብር ይክፈሉ።",
+      navOpen: "በቴሌግራም ክፈት",
+      langAria: "ቋንቋ ይምረጡ",
+      lang_en: "English", lang_om: "Afaan Oromoo", lang_am: "Amharic", lang_so: "Somali",
+      heroEyebrow: "የቴሌግራም ሱቅ",
+      heroTagline: "ትኩስ ዋጋ፣ ፈጣን ትዕዛዝ — ሁሉም በቴሌግራም ውስጥ።",
+      heroSecondary: "ሱቁን ይመልከቱ",
+      liveLine: "ቀጥታ፦ {name} · ዋጋ {currency} በኩር",
+      howTitle: "እንዴት እንደሚሰራ",
+      s1t: "ቦቱን ክፈት", s1d: "@dire_marketBotን በቴሌግራም ይጀምሩ — ማውረድ አያስፈልግም።",
+      s2t: "ይመልከቱ፣ ያክሉ", s2d: "ቀጥታ ዋጋን ይይዙ የሚፈልጉትን ወደ ጋሪ ያክሉ።",
+      s3t: "ትዕዛዙን ይስጡ", s3d: "የአቅርቦት ከተማዎን ይምረጡ ወይም ከሱቁ መውሰድ ይምረጡ።",
+      s4t: "ክፍያና አቅርቦት", s4d: "የቴሌብር ወይም የሲቢ ብር ስክሪንሾት ይላኩ፣ ከዚያ ይደርስዎታል።",
+      featTitle: "የሚችሉ ነገሮች",
+      f1t: "ቀጥታ ዋጋ", f1d: "እያንዳንዱ ምርት ዛሬውን ዋጋ አለው።",
+      f2t: "በፍጥነት ትዕዛዝ", f2d: "ጥቂት ጠቅታዎች ብቻ ትዕዛዙ ይፈጸማል።",
+      f3t: "ትዕዛዞችን ይከታተሉ", f3d: "የትዕዛዝ ሁኔታ በማንኛውም ሰዓት ይመልከቱ።",
+      f4t: "አቅርቦት ወይም ማውረድ", f4d: "ወደ ከተማዎ እናደርሳለን፣ ወይም ከሱቁ መውሰድ ትችላለን።",
+      f5t: "በቴሌብር ወይም በሲቢ ብር", f5d: "የክፍያ ስክሪንሾቱን በቦት ውስጥ ይላኩ።",
+      f6t: "የደጋፊ አገልግሎት", f6d: "መልዕክት ይላኩ — ሰው በቀጥታ ይመልሳል።",
+      staffTitle: "ለሰዎች", staffSub: "ለዲራ ማርኬት ቡድን መሳሪያዎች።",
+      adminT: "የአስተዳደር ፓነል", adminD: "ምርቶችን፣ ትዕዛዞችንና ዋጋዎችን ያስተዳድሩ።",
+      driverT: "የአሽከርካሪ መተግበሪያ", driverD: "የአቅርቦት ልውውጥን ይከታተሉ፣ ሁኔታውን ያዘምሩ።",
+      staffOpen: "ክፈት",
+      footNote: "ዲራ ማርኬት በቴሌግራም ውስጥ ይሰራል።"
+    },
+    so: {
+      docTitle: "DIRA Market — Dukaan Telegram",
+      docDesc: "DIRA Market waa dukaan ku shaqeeya Telegram gudihiisa. Qiimaha tooska ah eeg, dalab daqiiqado gudaheed bixi, Telebirr ama CBE Birr ku bixi.",
+      navOpen: "Telegram ka fur",
+      langAria: "Dooro luqadda",
+      lang_en: "English", lang_om: "Afaan Oromoo", lang_am: "Amharic", lang_so: "Somali",
+      heroEyebrow: "Dukaan Telegram",
+      heroTagline: "Qiima cusub, dalab degdeg ah — dhammaan Telegram gudihiisa.",
+      heroSecondary: "Fiiri dukaanka",
+      liveLine: "Toos ah: {name} · qiime {currency}",
+      howTitle: "Sida ay u shaqeyso",
+      s1t: "Fur bota", s1d: "Ka bilow @dire_marketBot Telegram — barnaamij hor dhig ah ma u baahan tahay.",
+      s2t: "Fiiri oo dar", s2d: "Ee qiimaha tooska ah oo ku dar waxa aad rabto goobtaada.",
+      s3t: "Soo dalab bixi", s3d: "Magaaladaad gaari karto dooro ama ka qaado dukaanka.",
+      s4t: "Bixi oo hel", s4d: "Sawirka Telebirr ama CBE Birr soo dir, kadibna waad heli doontaa.",
+      featTitle: "Waxa aad ku samayn karto",
+      f1t: "Qiime toos ah", f1d: "Wax kastaa wuxuu leeyahay qiimihiisa maanta.",
+      f2t: "Dalab daqiiqado gudaheed", f2d: "Hal qoraal kooban iyo dalabku wuu baxaa.",
+      f3t: "La soco dalabkaaga", f3d: "Xaaladda dalabka ka eeg wakhti kasta.",
+      f4t: "Gaadiid ama qaadasho", f4d: "Waan ku keeni karnaa magaaladaada, ama ka qaado dukaanka.",
+      f5t: "Telebirr ama CBE Birr", f5d: "Sawirka bixinta waa ku soo dir gudaha bota.",
+      f6t: "La hadal taageero", f6d: "Wax ka weydii — qof dhab ah wuu ka jawaabayaa.",
+      staffTitle: "Shaqaalaha", staffSub: "Kooxda DIRA Market.",
+      adminT: "Guddiga maamulka", adminD: "Maaree wax soo saarka, dalabada iyo qiimaha.",
+      driverT: "Barnamijka darawalka", driverD: "La soco gaadiidka oo cusbooneysii xaaladda.",
+      staffOpen: "Fur",
+      footNote: "DIRA Market wuxuu ku shaqeeyaa Telegram gudihiisa."
+    }
+  };
+
+  /* ---------------- state ---------------- */
+  var state = { lang: "en", shop: FALLBACK_SHOP, currency: FALLBACK_CURRENCY };
+
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function dict() { return I18N[state.lang] || I18N.en; }
+  function t(k) {
+    var d = dict();
+    if (Object.prototype.hasOwnProperty.call(d, k)) return d[k];
+    if (Object.prototype.hasOwnProperty.call(I18N.en, k)) return I18N.en[k];
+    return k;
+  }
+  /* interpolate {name} style placeholders, escaping every value */
+  function tf(k, vars) {
+    var out = esc(t(k));
+    return out.replace(/\{(\w+)\}/g, function (m, name) {
+      return vars && Object.prototype.hasOwnProperty.call(vars, name) ? esc(vars[name]) : m;
+    });
+  }
+  function all(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+
+  /* ---------------- theme ---------------- */
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function applyTheme() {
+    try { document.documentElement.setAttribute("data-theme", mq && mq.matches ? "dark" : "light"); }
+    catch (e) { /* ignore */ }
+  }
+  if (mq) {
+    if (typeof mq.addEventListener === "function") mq.addEventListener("change", applyTheme);
+    else if (typeof mq.addListener === "function") mq.addListener(applyTheme);
+  }
+
+  /* ---------------- render ---------------- */
+  function renderLive() {
+    var el = document.getElementById("live");
+    if (el) el.innerHTML = '<span class="dot" aria-hidden="true"></span>' + tf("liveLine", { name: state.shop, currency: state.currency });
+  }
+  function render() {
+    document.documentElement.lang = state.lang;
+    document.title = t("docTitle");
+    var md = document.querySelector('meta[name="description"]');
+    if (md) md.setAttribute("content", t("docDesc"));
+    all("[data-i18n]").forEach(function (el) { el.textContent = t(el.getAttribute("data-i18n")); });
+    all("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
+    all(".langsw button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-lang") === state.lang ? "true" : "false");
+    });
+    renderLive();
+  }
+  function setLang(l) {
+    if (LANGS.indexOf(l) < 0) return;
+    state.lang = l;
+    try { localStorage.setItem(STORE_KEY, l); } catch (e) { /* ignore */ }
+    render();
+  }
+
+  /* ---------------- live config ---------------- */
+  function loadConfig() {
+    try {
+      var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      var timer = null;
+      if (ctrl) timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000);
+      var opts = ctrl ? { signal: ctrl.signal } : undefined;
+      fetch(API + "/api/config", opts).then(function (r) {
+        if (!r.ok) throw new Error("bad status");
+        return r.json();
+      }).then(function (d) {
+        if (timer) clearTimeout(timer);
+        if (d && d.shop_name) state.shop = String(d.shop_name);
+        if (d && d.currency) state.currency = String(d.currency);
+        renderLive();
+      }).catch(function () { if (timer) clearTimeout(timer); /* silent fallback */ });
+    } catch (e) { /* silent fallback */ }
+  }
+
+  /* ---------------- init ---------------- */
+  var saved = null;
+  try { saved = localStorage.getItem(STORE_KEY); } catch (e) { /* ignore */ }
+  state.lang = LANGS.indexOf(saved) >= 0 ? saved : "en";
+
+  all(".langsw button").forEach(function (b) {
+    b.addEventListener("click", function () { setLang(b.getAttribute("data-lang")); });
+  });
+
+  applyTheme();
+  render();
+  loadConfig();
+})();
+</script>
+</body>
+</html>

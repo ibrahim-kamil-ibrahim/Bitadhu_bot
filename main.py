@@ -108,7 +108,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET") or hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:48]
 USE_POLLING = os.getenv("USE_POLLING", "0") == "1"
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
-SHOP_NAME = os.getenv("SHOP_NAME", "Dukaana Koo")
+SHOP_NAME = os.getenv("SHOP_NAME", "DIRA Market")
 CURRENCY = os.getenv("CURRENCY", "ETB")
 CACHE_TTL = int(os.getenv("PRODUCT_CACHE_SECONDS", "60"))
 ORDER_RATE_LIMIT = int(os.getenv("ORDER_RATE_LIMIT", "5"))
@@ -1711,15 +1711,24 @@ async def api_admin_delete_city(cid: str, request: Request):
 
 
 @app.get("/api/admin/orders")
-async def api_admin_orders(request: Request):
+async def api_admin_orders(request: Request, q: str = "", status: str = ""):
     _require_admin(request)
-    rows = await asyncio.to_thread(_recent_orders_sync, 100)
+    rows = await asyncio.to_thread(_recent_orders_sync, 200)
     out = []
     for r in reversed(rows):
         d = _order_row_to_dict(r)
         if d.get("payment_photo"):
             d["payment_photo_url"] = _format_image_urls(d["payment_photo"])
         out.append(d)
+    if status.strip():
+        want = status.strip().lower()
+        out = [d for d in out if str(d.get("status", "")).lower() == want]
+    if q.strip():
+        needle = q.strip().lower()
+        out = [
+            d for d in out
+            if needle in " ".join(str(d.get(k, "")) for k in ("order_id", "name", "phone", "address", "items")).lower()
+        ]
     return out
 
 
@@ -1940,6 +1949,302 @@ async def api_driver_verify(order_id: str, body: VerifyPinIn, request: Request):
             except Exception:
                 pass
     return {"ok": True}
+
+
+# --------------------------------------------------------------------------
+# Support inbox (customer <-> admin)
+# --------------------------------------------------------------------------
+class SupportIn(BaseModel):
+    text: str = Field(default="", max_length=2000)
+    image_file_id: str = Field(default="", max_length=256)
+
+
+class SupportStatusIn(BaseModel):
+    status: str = Field(min_length=1, max_length=20)
+
+
+def _notify_admins_support(name: str, text: str) -> None:
+    for admin in ADMIN_IDS:
+        try:
+            asyncio.create_task(bot.send_message(int(admin), f"\U0001F4AC <b>{esc(name)}</b>\n{esc(text)}"))
+        except Exception:
+            log.warning("could not notify admins of support message")
+
+
+@app.get("/api/support")
+async def api_support_thread(request: Request):
+    """Customer's own support thread (creates one if none exists)."""
+    user = validate_init_data(_get_init_data(request))
+    uid = str(user.get("id", ""))
+    conv = await asyncio.to_thread(
+        _get_or_create_conversation_sync, uid, user.get("username") or "", user.get("first_name") or ""
+    )
+    msgs = await asyncio.to_thread(_get_support_messages_sync, conv["id"], 100)
+    await asyncio.to_thread(_mark_support_read_sync, conv["id"], "customer")
+    return {"conversation": conv, "messages": msgs}
+
+
+@app.post("/api/support")
+async def api_support_send(body: SupportIn, request: Request):
+    user = validate_init_data(_get_init_data(request))
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message text is required")
+    uid = str(user.get("id", ""))
+    conv = await asyncio.to_thread(
+        _get_or_create_conversation_sync, uid, user.get("username") or "", user.get("first_name") or ""
+    )
+    msg = await asyncio.to_thread(_add_support_message_sync, conv["id"], "customer", text, body.image_file_id)
+    name = user.get("first_name") or user.get("username") or "customer"
+    _notify_admins_support(name, text)
+    await _broadcast_sse({"type": "support", "conversation_id": conv["id"]})
+    return {"ok": True, "message": msg}
+
+
+@app.get("/api/admin/support")
+async def api_admin_support_list(request: Request, q: str = ""):
+    _require_admin(request)
+    return await asyncio.to_thread(_list_support_conversations_sync, q.strip())
+
+
+@app.get("/api/admin/support/{conv_id}")
+async def api_admin_support_thread(conv_id: str, request: Request):
+    _require_admin(request)
+    conv = await asyncio.to_thread(_get_conversation_by_id_sync, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    msgs = await asyncio.to_thread(_get_support_messages_sync, conv_id, 100)
+    await asyncio.to_thread(_mark_support_read_sync, conv_id, "admin")
+    return {"conversation": conv, "messages": msgs}
+
+
+@app.post("/api/admin/support/{conv_id}/reply")
+async def api_admin_support_reply(conv_id: str, body: SupportIn, request: Request):
+    _require_admin(request)
+    conv = await asyncio.to_thread(_get_conversation_by_id_sync, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message text is required")
+    msg = await asyncio.to_thread(_add_support_message_sync, conv_id, "admin", text, body.image_file_id)
+    try:
+        await bot.send_message(int(conv["user_id"]), esc(text))
+    except Exception:
+        log.warning("could not deliver support reply to %s", conv.get("user_id"))
+    await _broadcast_sse({"type": "support", "conversation_id": conv_id})
+    return {"ok": True, "message": msg}
+
+
+@app.post("/api/admin/support/{conv_id}/status")
+async def api_admin_support_status(conv_id: str, body: SupportStatusIn, request: Request):
+    _require_admin(request)
+    status = body.status.strip().lower()
+    if status not in ("open", "pending", "closed"):
+        raise HTTPException(status_code=400, detail="Status must be open, pending or closed")
+    conv = await asyncio.to_thread(_set_conversation_status_sync, conv_id, status)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"ok": True, "conversation": conv}
+
+
+# --------------------------------------------------------------------------
+# Reports (JSON + CSV/XLSX/PDF export)
+# --------------------------------------------------------------------------
+REPORT_COLS = [
+    "order_id", "created_at", "name", "phone", "address", "items",
+    "total", "delivery_fee", "status", "payment_status", "city", "driver_id",
+]
+
+
+def _report_range(request: Request) -> tuple[date, date]:
+    q = request.query_params
+    to_d = _parse_report_date(q.get("to")) if q.get("to") else date.today()
+    from_d = _parse_report_date(q.get("from")) if q.get("from") else (to_d - timedelta(days=29))
+    if from_d > to_d:
+        raise HTTPException(status_code=400, detail="'from' must be on or before 'to'")
+    return from_d, to_d
+
+
+@app.get("/api/admin/reports")
+async def api_admin_reports(request: Request):
+    _require_admin(request)
+    from_d, to_d = _report_range(request)
+    rows = await asyncio.to_thread(_reports_query_sync, from_d, to_d)
+    return {
+        "from": from_d.isoformat(),
+        "to": to_d.isoformat(),
+        "summary": _compute_report_summary(rows),
+        "daily": _compute_daily_sales(rows),
+        "top_products": _compute_top_products(rows, 10),
+        "by_city": _compute_sales_by_city(rows),
+        "by_status": _compute_orders_by_status(rows),
+    }
+
+
+@app.get("/api/admin/reports/export")
+async def api_admin_reports_export(request: Request):
+    _require_admin(request)
+    from_d, to_d = _report_range(request)
+    fmt = (request.query_params.get("format") or "csv").strip().lower()
+    rows = await asyncio.to_thread(_reports_query_sync, from_d, to_d)
+    span = f"{from_d.isoformat()}_{to_d.isoformat()}"
+
+    if fmt == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(REPORT_COLS)
+        for r in rows:
+            w.writerow([r.get(c, "") for c in REPORT_COLS])
+        return Response(
+            content="\ufeff" + buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="dira_report_{span}.csv"'},
+        )
+
+    if fmt == "xlsx":
+        if not _HAS_OPENPYXL:
+            raise HTTPException(status_code=501, detail="XLSX export needs openpyxl installed")
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Orders"
+        ws.append(REPORT_COLS)
+        for r in rows:
+            ws.append([r.get(c, "") for c in REPORT_COLS])
+        out = io.BytesIO()
+        wb.save(out)
+        return Response(
+            content=out.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="dira_report_{span}.xlsx"'},
+        )
+
+    if fmt == "pdf":
+        if not _HAS_REPORTLAB:
+            raise HTTPException(status_code=501, detail="PDF export needs reportlab installed")
+        summary = _compute_report_summary(rows)
+        styles = getSampleStyleSheet()
+        doc_buf = io.BytesIO()
+        doc = SimpleDocTemplate(doc_buf, pagesize=A4, title=f"DIRA Market report {span}")
+        table_data = [[c.replace("_", " ").title() for c in REPORT_COLS]]
+        for r in rows[:500]:
+            table_data.append([str(r.get(c, ""))[:28] for c in REPORT_COLS])
+        tbl = Table(table_data, repeatRows=1)
+        tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), rl_colors.HexColor("#059669")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), rl_colors.white),
+            ("FONTSIZE", (0, 0), (-1, -1), 6),
+            ("GRID", (0, 0), (-1, -1), 0.4, rl_colors.HexColor("#E1E8E4")),
+        ]))
+        elements = [
+            Paragraph(f"DIRA Market — {from_d} to {to_d}", styles["Title"]),
+            Paragraph(
+                f"Orders: {summary['total_orders']} &nbsp; Net revenue: {money(summary['net_revenue'])} "
+                f"&nbsp; Cancelled: {summary['cancelled_orders']}",
+                styles["Normal"],
+            ),
+            Spacer(1, 12),
+            tbl,
+        ]
+        doc.build(elements)
+        return Response(
+            content=doc_buf.getvalue(),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="dira_report_{span}.pdf"'},
+        )
+
+    raise HTTPException(status_code=400, detail="format must be csv, xlsx or pdf")
+
+
+# --------------------------------------------------------------------------
+# Backups
+# --------------------------------------------------------------------------
+@app.get("/api/admin/backups")
+async def api_admin_backups(request: Request):
+    _require_admin(request)
+    return await asyncio.to_thread(_list_backup_log_sync, 30)
+
+
+@app.post("/api/admin/backups")
+async def api_admin_backup_now(request: Request):
+    _require_admin(request)
+    if not BACKUP_BUCKET:
+        raise HTTPException(status_code=503, detail="BACKUP_BUCKET is not configured on this service")
+    if not _HAS_BOTO3:
+        raise HTTPException(status_code=501, detail="boto3 is not installed")
+    try:
+        bid = await _do_backup("manual")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Backup failed: {str(exc)[:300]}")
+    return {"ok": True, "backup_id": bid}
+
+
+# --------------------------------------------------------------------------
+# Driver: live GPS sharing + earnings
+# --------------------------------------------------------------------------
+class LocationIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    order_id: str = Field(default="", max_length=64)
+
+
+class LocationStopIn(BaseModel):
+    order_id: str = Field(default="", max_length=64)
+
+
+@app.post("/api/driver/location")
+async def api_driver_location(body: LocationIn, request: Request):
+    ctx = await _require_driver(request)
+    did = str(ctx["driver"]["driver_id"])
+    await asyncio.to_thread(_upsert_driver_location_sync, did, body.order_id, body.lat, body.lng)
+    return {"ok": True}
+
+
+@app.post("/api/driver/location/stop")
+async def api_driver_location_stop(request: Request):
+    ctx = await _require_driver(request)
+    await asyncio.to_thread(_stop_driver_location_sync, str(ctx["driver"]["driver_id"]))
+    return {"ok": True}
+
+
+@app.get("/api/driver/stats")
+async def api_driver_stats(request: Request):
+    ctx = await _require_driver(request)
+    did = str(ctx["driver"]["driver_id"])
+    rows = await asyncio.to_thread(_driver_orders_sync, did, True)
+    delivered = pending = cancelled = 0
+    revenue = 0.0
+    today = datetime.now(UTC).date()
+    today_delivered = 0
+    for r in rows:
+        d = _order_row_to_dict(r)
+        st = str(d.get("status", "")).lower()
+        if st == "delivered":
+            delivered += 1
+            revenue += float(d.get("total", 0) or 0)
+            ts = str(d.get("created_at", ""))
+            try:
+                if datetime.fromisoformat(ts.replace("Z", "+00:00")).date() == today:
+                    today_delivered += 1
+            except Exception:
+                pass
+        elif st == "cancelled":
+            cancelled += 1
+        else:
+            pending += 1
+    return {
+        "delivered": delivered,
+        "pending": pending,
+        "cancelled": cancelled,
+        "revenue": round(revenue, 2),
+        "today_delivered": today_delivered,
+    }
+
+
+@app.get("/api/admin/drivers/locations")
+async def api_admin_driver_locations(request: Request):
+    _require_admin(request)
+    return await asyncio.to_thread(_get_all_active_locations_sync)
 
 
 # --------------------------------------------------------------------------
@@ -2974,6 +3279,34 @@ async def on_photo(m: Message):
         except Exception:
             log.warning("could not forward proof to admin")
     await m.answer("Screenshot received. We will confirm your payment soon.")
+
+
+# --- Free text from a customer -> support inbox ------------------------------
+# Registered last on purpose: FSM state handlers above must get first refusal.
+@router.message(_not_cmd)
+async def on_free_text(m: Message):
+    if is_admin(m.from_user.id):
+        return
+    text = (m.text or "").strip()
+    if not text:
+        return
+    try:
+        conv = await asyncio.to_thread(
+            _get_or_create_conversation_sync,
+            str(m.from_user.id),
+            m.from_user.username or "",
+            m.from_user.first_name or "",
+        )
+        await asyncio.to_thread(_add_support_message_sync, conv["id"], "customer", text, "")
+        await _broadcast_sse({"type": "support", "conversation_id": conv["id"]})
+    except Exception:
+        log.exception("could not store support message")
+        return
+    _notify_admins_support(m.from_user.first_name or m.from_user.username or "customer", text)
+    await m.answer(
+        "\U0001F4AC Thanks — your message reached our team. "
+        "We will reply here shortly. For order help, include your order number."
+    )
 
 
 # --------------------------------------------------------------------------

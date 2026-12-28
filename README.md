@@ -93,7 +93,7 @@ Estimated setup time: **30–60 minutes**.
    | `ALLOWED_ORIGINS` | your Vercel URL (add after Step 6) |
    | `SHEET_ID` | the Google Sheet ID |
    | `GOOGLE_CREDS_JSON` | the whole service-account JSON pasted as **one line** |
-   | `SHOP_NAME` | your shop name (default: Dukaana Koo) |
+   | `SHOP_NAME` | your shop name (default: DIRA Market) |
    | `CURRENCY` | `ETB` |
    | `TELEBIRR_ACCOUNT` | your Telebirr number/name (optional) |
    | `CBE_BIRR_ACCOUNT` | your CBE Birr number/name (optional) |
@@ -108,7 +108,7 @@ Estimated setup time: **30–60 minutes**.
    ```js
    const CONFIG = {
      API_URL: "https://your-api.onrender.com", // your Render URL (no trailing slash)
-     SHOP_NAME: "Dukaana Koo",
+     SHOP_NAME: "DIRA Market",
      CURRENCY: "ETB",
    };
    ```

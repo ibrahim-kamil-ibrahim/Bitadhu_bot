@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Dukaana</title>
+<title>DIRA Market</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
@@ -102,6 +102,7 @@ label{display:block;font-weight:700;font-size:13px;color:var(--muted);margin:12p
     <div class="top-row">
       <h1 class="brand" id="brand"></h1>
       <div style="display:flex;gap:8px;align-items:center">
+        <button class="lang" id="themeBtn" aria-label="Toggle light and dark theme" aria-pressed="false">◐</button>
         <button class="lang" id="historyBtn" aria-label="Orders"></button>
         <button class="lang" id="lang" aria-label="Language"></button>
       </div>
@@ -124,7 +125,7 @@ label{display:block;font-weight:700;font-size:13px;color:var(--muted);margin:12p
 /* ============ CONFIG: edit these ============ */
 const CONFIG = {
   API_URL: "https://diremarket.onrender.com", // Render backend URL (no trailing slash)
-  SHOP_NAME: "Dukaana Koo",
+  SHOP_NAME: "DIRA Market",
   CURRENCY: "ETB",
 };
 /* ============================================ */
@@ -207,10 +208,22 @@ const maxQty = p => p.stock==null?50:Math.min(50,p.stock);
 
 /* ---------- theme ---------- */
 function applyTheme(){
-  const dark = tg ? tg.colorScheme==="dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const pref = load("theme");                       // "light" | "dark" | null (follow Telegram/system)
+  const sysDark = tg ? tg.colorScheme==="dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = pref ? pref==="dark" : sysDark;
   document.documentElement.dataset.theme = dark?"dark":"light";
+  const btn = $("themeBtn");
+  if(btn){
+    btn.textContent = dark?"☀":"☾";
+    btn.setAttribute("aria-pressed", String(dark));
+    btn.setAttribute("aria-label", dark?"Switch to light theme":"Switch to dark theme");
+  }
   if(tg){try{tg.setHeaderColor(dark?"#0F1714":"#EEF2F0");tg.setBackgroundColor(dark?"#0F1714":"#EEF2F0")}catch(e){}}
 }
+$("themeBtn").addEventListener("click",()=>{
+  const next = document.documentElement.dataset.theme==="dark"?"light":"dark";
+  save("theme",next); haptic("light"); applyTheme();
+});
 
 /* ---------- cart ops ---------- */
 function setQty(id,q){

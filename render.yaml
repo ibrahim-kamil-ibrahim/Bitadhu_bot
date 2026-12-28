@@ -20,7 +20,7 @@ services:
       - key: WEBHOOK_SECRET
         sync: false
       - key: SHOP_NAME
-        value: Dukaana Koo
+        value: DIRA Market
       - key: CURRENCY
         value: ETB
       - key: TELEBIRR_ACCOUNT
