@@ -3,6 +3,7 @@ uvicorn[standard]>=0.29,<1
 aiogram>=3.7,<4
 psycopg[binary]>=3.1,<4
 pydantic>=2.6,<3
+python-dotenv>=1.0,<2
 
 # Dev/test (optional)
 pytest>=8.0,<9

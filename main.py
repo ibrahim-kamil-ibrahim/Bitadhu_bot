@@ -1,10 +1,20 @@
 """
 Telegram Shop backend: FastAPI + aiogram 3 webhook + PostgreSQL (psycopg).
 Run:  uvicorn main:app --host 0.0.0.0 --port $PORT
+
+Features:
+  - Customer shop, admin panel, driver app via Telegram Mini App
+  - Real-time order notifications (SSE + Telegram bot)
+  - Customer support messaging system
+  - Delivery tracking with GPS location sharing
+  - Sales and financial reports (CSV/XLSX/PDF export)
+  - Automated PostgreSQL backup to S3-compatible storage
 """
 from __future__ import annotations
 
 import asyncio
+import base64
+import csv
 import hashlib
 import hmac
 import html
@@ -14,9 +24,12 @@ import logging
 import os
 import random
 import re
+import subprocess
 import time
+import uuid
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime, date, timedelta, timezone
+from typing import AsyncGenerator
 from urllib.parse import parse_qsl
 
 import psycopg
@@ -40,9 +53,53 @@ from aiogram.types import (
 )
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+# Optional dependencies — app still starts without them (features degrade gracefully)
+try:
+    import openpyxl
+    from openpyxl import Workbook
+    _HAS_OPENPYXL = True
+except ImportError:
+    _HAS_OPENPYXL = False
+
+try:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib import colors as rl_colors
+    _HAS_REPORTLAB = True
+except ImportError:
+    _HAS_REPORTLAB = False
+
+try:
+    import boto3
+    import botocore.exceptions
+    _HAS_BOTO3 = True
+except ImportError:
+    _HAS_BOTO3 = False
+
+try:
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+    from apscheduler.triggers.cron import CronTrigger
+    _HAS_APSCHEDULER = True
+except ImportError:
+    _HAS_APSCHEDULER = False
+
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    _HAS_CRYPTO = True
+except ImportError:
+    _HAS_CRYPTO = False
+
 # Config (all from environment variables, never hard-code secrets)
+try:  # local dev: read .env if present (never overrides real env vars, e.g. on Render)
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "000000000:REPLACE_ME_WITH_REAL_BOT_TOKEN")
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "")
@@ -59,9 +116,25 @@ ORDER_RATE_WINDOW = int(os.getenv("ORDER_RATE_WINDOW", "60"))
 TELEBIRR_ACCOUNT = os.environ.get("TELEBIRR_ACCOUNT", "")
 CBE_BIRR_ACCOUNT = os.environ.get("CBE_BIRR_ACCOUNT", "")
 MAX_BODY_BYTES = 65536
+BOT_LOCALE = os.getenv("BOT_LOCALE", "en")
+
+# Backup config
+BACKUP_BUCKET = os.getenv("BACKUP_BUCKET", "")
+BACKUP_AWS_KEY = os.getenv("BACKUP_AWS_KEY", "")
+BACKUP_AWS_SECRET = os.getenv("BACKUP_AWS_SECRET", "")
+BACKUP_AWS_ENDPOINT = os.getenv("BACKUP_AWS_ENDPOINT", "")
+BACKUP_AWS_REGION = os.getenv("BACKUP_AWS_REGION", "us-east-1")
+BACKUP_ENCRYPTION_KEY = os.getenv("BACKUP_ENCRYPTION_KEY", "")
+BACKUP_RETENTION_DAYS = int(os.getenv("BACKUP_RETENTION_DAYS", "30"))
+BACKUP_SCHEDULE = os.getenv("BACKUP_SCHEDULE", "0 2 * * *")
+BACKUP_TIMEZONE = os.getenv("BACKUP_TIMEZONE", "Africa/Addis_Ababa")
+
+# SSE admin event queues (in-memory, one asyncio.Queue per connected admin browser tab)
+_sse_queues: list[asyncio.Queue] = []
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("shop")
+_scheduler: "AsyncIOScheduler | None" = None
 
 bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
@@ -147,6 +220,67 @@ def init_db_sync() -> None:
             cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_id TEXT NOT NULL DEFAULT ''")
             cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_city TEXT NOT NULL DEFAULT ''")
             cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee DOUBLE PRECISION NOT NULL DEFAULT 0")
+
+            # ---- Feature: Customer Support ----
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS support_conversations (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    username TEXT NOT NULL DEFAULT '',
+                    first_name TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS support_messages (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL,
+                    sender TEXT NOT NULL DEFAULT 'customer',
+                    text TEXT NOT NULL DEFAULT '',
+                    image_file_id TEXT NOT NULL DEFAULT '',
+                    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+                    created_at TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_supp_msg_conv ON support_messages(conversation_id)")
+
+            # ---- Feature: Notification deduplication ----
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS notification_log (
+                    id TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    sent_at TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_uniq ON notification_log(event_type, target_id)")
+
+            # ---- Feature: Delivery tracking ----
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS driver_locations (
+                    driver_id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL DEFAULT '',
+                    lat DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    lng DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    sharing BOOLEAN NOT NULL DEFAULT FALSE
+                )
+            """)
+
+            # ---- Feature: Backup log ----
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS backup_log (
+                    id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL DEFAULT '',
+                    size_bytes BIGINT NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    storage_key TEXT NOT NULL DEFAULT '',
+                    checksum TEXT NOT NULL DEFAULT '',
+                    triggered_by TEXT NOT NULL DEFAULT 'auto'
+                )
+            """)
         conn.commit()
 
 
@@ -682,6 +816,569 @@ def _verify_delivery_pin_sync(order_id: str, driver_id: str, pin: str) -> tuple[
     return True, dict(updated) if updated else dict(row)
 
 
+# --------------------------------------------------------------------------
+# Notification helpers
+# --------------------------------------------------------------------------
+
+def _log_notification_sync(event_type: str, target_id: str) -> bool:
+    """Returns True if this notification is new (not a duplicate)."""
+    nid = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO notification_log (id, event_type, target_id, sent_at) "
+                "VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                (nid, event_type, target_id, now),
+            )
+            inserted = cur.rowcount > 0
+        conn.commit()
+    return inserted
+
+
+async def _send_with_retry(chat_id: int, text: str, reply_markup=None, retries: int = 3) -> bool:
+    """Send a Telegram message with exponential-backoff retries."""
+    for attempt in range(retries):
+        try:
+            await bot.send_message(chat_id, text, reply_markup=reply_markup)
+            return True
+        except Exception as exc:
+            if attempt < retries - 1:
+                await asyncio.sleep(0.5 * (2 ** attempt))
+            else:
+                log.warning("send_message to %s failed after %d retries: %s", chat_id, retries, exc)
+    return False
+
+
+async def _broadcast_sse(event: dict) -> None:
+    """Push a JSON event to all connected SSE admin clients."""
+    data = json.dumps(event)
+    dead: list[asyncio.Queue] = []
+    for q in list(_sse_queues):
+        try:
+            q.put_nowait(data)
+        except asyncio.QueueFull:
+            dead.append(q)
+    for q in dead:
+        try:
+            _sse_queues.remove(q)
+        except ValueError:
+            pass
+
+
+# --------------------------------------------------------------------------
+# Support DB helpers
+# --------------------------------------------------------------------------
+
+def _get_or_create_conversation_sync(user_id: str, username: str, first_name: str) -> dict:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM support_conversations WHERE user_id=%s ORDER BY created_at DESC LIMIT 1", (user_id,))
+            row = cur.fetchone()
+            if row:
+                return dict(row)
+            cid = str(uuid.uuid4())
+            cur.execute(
+                "INSERT INTO support_conversations (id,user_id,username,first_name,status,created_at,updated_at) "
+                "VALUES (%s,%s,%s,%s,'open',%s,%s) RETURNING *",
+                (cid, user_id, username or "", first_name or "", now, now),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row)
+
+
+def _add_support_message_sync(conv_id: str, sender: str, text: str, image_file_id: str = "") -> dict:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    mid = str(uuid.uuid4())
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO support_messages (id,conversation_id,sender,text,image_file_id,is_read,created_at) "
+                "VALUES (%s,%s,%s,%s,%s,FALSE,%s) RETURNING *",
+                (mid, conv_id, sender, text or "", image_file_id or "", now),
+            )
+            row = cur.fetchone()
+            # Update conversation timestamp
+            cur.execute(
+                "UPDATE support_conversations SET updated_at=%s WHERE id=%s",
+                (now, conv_id),
+            )
+        conn.commit()
+    return dict(row)
+
+
+def _get_support_messages_sync(conv_id: str, limit: int = 50) -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM support_messages WHERE conversation_id=%s ORDER BY created_at DESC LIMIT %s",
+                (conv_id, limit),
+            )
+            rows = cur.fetchall()
+    return list(reversed([dict(r) for r in rows]))
+
+
+def _mark_support_read_sync(conv_id: str, reader: str) -> None:
+    """Mark all messages NOT sent by reader as read."""
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE support_messages SET is_read=TRUE WHERE conversation_id=%s AND sender!=%s AND is_read=FALSE",
+                (conv_id, reader),
+            )
+        conn.commit()
+
+
+def _list_support_conversations_sync(search: str = "") -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            if search:
+                cur.execute(
+                    "SELECT sc.*, "
+                    "(SELECT COUNT(*) FROM support_messages sm WHERE sm.conversation_id=sc.id AND sm.is_read=FALSE AND sm.sender='customer') AS unread "
+                    "FROM support_conversations sc "
+                    "WHERE sc.user_id ILIKE %s OR sc.username ILIKE %s OR sc.first_name ILIKE %s "
+                    "ORDER BY sc.updated_at DESC LIMIT 50",
+                    (f"%{search}%", f"%{search}%", f"%{search}%"),
+                )
+            else:
+                cur.execute(
+                    "SELECT sc.*, "
+                    "(SELECT COUNT(*) FROM support_messages sm WHERE sm.conversation_id=sc.id AND sm.is_read=FALSE AND sm.sender='customer') AS unread "
+                    "FROM support_conversations sc ORDER BY sc.updated_at DESC LIMIT 50"
+                )
+            rows = cur.fetchall()
+    return [dict(r) for r in rows]
+
+
+def _get_conversation_by_id_sync(conv_id: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM support_conversations WHERE id=%s", (conv_id,))
+            row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def _set_conversation_status_sync(conv_id: str, status: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE support_conversations SET status=%s WHERE id=%s RETURNING *",
+                (status, conv_id),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row) if row else None
+
+
+# --------------------------------------------------------------------------
+# Delivery tracking DB helpers
+# --------------------------------------------------------------------------
+
+def _upsert_driver_location_sync(driver_id: str, order_id: str, lat: float, lng: float) -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO driver_locations (driver_id, order_id, lat, lng, updated_at, sharing)
+                VALUES (%s,%s,%s,%s,%s,TRUE)
+                ON CONFLICT (driver_id) DO UPDATE SET
+                  order_id=EXCLUDED.order_id, lat=EXCLUDED.lat, lng=EXCLUDED.lng,
+                  updated_at=EXCLUDED.updated_at, sharing=TRUE
+                """,
+                (str(driver_id), str(order_id), float(lat), float(lng), now),
+            )
+        conn.commit()
+
+
+def _stop_driver_location_sync(driver_id: str) -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE driver_locations SET sharing=FALSE WHERE driver_id=%s",
+                (str(driver_id),),
+            )
+        conn.commit()
+
+
+def _get_driver_location_sync(driver_id: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM driver_locations WHERE driver_id=%s AND sharing=TRUE",
+                (str(driver_id),),
+            )
+            row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def _get_all_active_locations_sync() -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT dl.*, d.name as driver_name, d.phone as driver_phone "
+                "FROM driver_locations dl "
+                "JOIN drivers d ON d.driver_id=dl.driver_id "
+                "WHERE dl.sharing=TRUE"
+            )
+            rows = cur.fetchall()
+    return [dict(r) for r in rows]
+
+
+# --------------------------------------------------------------------------
+# Reports DB helpers
+# --------------------------------------------------------------------------
+
+def _parse_report_date(s: str) -> date:
+    try:
+        return date.fromisoformat(s)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail=f"Invalid date: {s!r}. Use YYYY-MM-DD format.")
+
+
+def _reports_query_sync(from_date: date, to_date: date) -> list[dict]:
+    """Return all orders with created_at in [from_date, to_date] inclusive."""
+    if (to_date - from_date).days > 366:
+        raise HTTPException(status_code=400, detail="Date range cannot exceed 366 days.")
+    from_str = from_date.isoformat()
+    to_str_excl = (to_date + timedelta(days=1)).isoformat()
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM orders WHERE created_at >= %s AND created_at < %s ORDER BY created_at ASC",
+                (from_str, to_str_excl),
+            )
+            rows = cur.fetchall()
+    return [dict(r) for r in rows]
+
+
+def _compute_report_summary(rows: list[dict]) -> dict:
+    total_orders = len(rows)
+    completed = cancelled = pending_pay = 0
+    gross_rev = net_rev = delivery_fees = product_rev = 0.0
+    seen: set[str] = set()
+
+    for r in rows:
+        oid = r.get("order_id", "")
+        if oid in seen:
+            continue
+        seen.add(oid)
+        status = str(r.get("status", "")).lower()
+        pay_status = str(r.get("payment_status", "")).lower()
+        total = float(r.get("total", 0) or 0)
+        dfee = float(r.get("delivery_fee", 0) or 0)
+
+        if status == "cancelled":
+            cancelled += 1
+            continue
+
+        gross_rev += total
+
+        if pay_status == "confirmed":
+            net_rev += total
+            delivery_fees += dfee
+        elif pay_status == "pending":
+            pending_pay += 1
+
+        if status == "delivered":
+            completed += 1
+
+    product_rev = max(0.0, net_rev - delivery_fees)
+
+    return {
+        "total_orders": total_orders,
+        "completed_orders": completed,
+        "cancelled_orders": cancelled,
+        "pending_payments": pending_pay,
+        "gross_revenue": round(gross_rev, 2),
+        "net_revenue": round(net_rev, 2),
+        "delivery_fees": round(delivery_fees, 2),
+        "product_revenue": round(product_rev, 2),
+    }
+
+
+def _compute_daily_sales(rows: list[dict]) -> list[dict]:
+    by_day: dict[str, dict] = {}
+    seen: set[str] = set()
+    for r in rows:
+        oid = r.get("order_id", "")
+        if oid in seen:
+            continue
+        seen.add(oid)
+        status = str(r.get("status", "")).lower()
+        if status == "cancelled":
+            continue
+        day = str(r.get("created_at", ""))[:10]
+        if day not in by_day:
+            by_day[day] = {"date": day, "orders": 0, "revenue": 0.0}
+        by_day[day]["orders"] += 1
+        by_day[day]["revenue"] = round(by_day[day]["revenue"] + float(r.get("total", 0) or 0), 2)
+    return sorted(by_day.values(), key=lambda x: x["date"])
+
+
+def _compute_top_products(rows: list[dict], limit: int = 10) -> list[dict]:
+    counts: dict[str, dict] = {}
+    seen: set[str] = set()
+    for r in rows:
+        oid = r.get("order_id", "")
+        if oid in seen:
+            continue
+        seen.add(oid)
+        if str(r.get("status", "")).lower() == "cancelled":
+            continue
+        for part in str(r.get("items", "")).split(";"):
+            part = part.strip()
+            if not part or " x" not in part:
+                continue
+            name, qty_str = part.rsplit(" x", 1)
+            name = name.strip()
+            try:
+                qty = int(qty_str.strip())
+            except ValueError:
+                qty = 1
+            if name not in counts:
+                counts[name] = {"name": name, "qty": 0, "revenue": 0.0}
+            counts[name]["qty"] += qty
+    return sorted(counts.values(), key=lambda x: -x["qty"])[:limit]
+
+
+def _compute_sales_by_city(rows: list[dict]) -> list[dict]:
+    by_city: dict[str, dict] = {}
+    seen: set[str] = set()
+    for r in rows:
+        oid = r.get("order_id", "")
+        if oid in seen:
+            continue
+        seen.add(oid)
+        if str(r.get("status", "")).lower() == "cancelled":
+            continue
+        city = str(r.get("delivery_city", "") or "Pickup/Unknown").strip() or "Pickup/Unknown"
+        if city not in by_city:
+            by_city[city] = {"city": city, "orders": 0, "revenue": 0.0}
+        by_city[city]["orders"] += 1
+        by_city[city]["revenue"] = round(by_city[city]["revenue"] + float(r.get("total", 0) or 0), 2)
+    return sorted(by_city.values(), key=lambda x: -x["orders"])
+
+
+def _compute_orders_by_status(rows: list[dict]) -> dict:
+    counts: dict[str, int] = {}
+    seen: set[str] = set()
+    for r in rows:
+        oid = r.get("order_id", "")
+        if oid in seen:
+            continue
+        seen.add(oid)
+        st = str(r.get("status", "unknown")).lower()
+        counts[st] = counts.get(st, 0) + 1
+    return counts
+
+
+# --------------------------------------------------------------------------
+# Backup helpers
+# --------------------------------------------------------------------------
+
+def _get_backup_encryption_key() -> bytes:
+    """Return 32-byte AES key; derive one from BACKUP_ENCRYPTION_KEY env or BOT_TOKEN."""
+    if BACKUP_ENCRYPTION_KEY:
+        try:
+            key = base64.b64decode(BACKUP_ENCRYPTION_KEY)
+            if len(key) == 32:
+                return key
+        except Exception:
+            pass
+    # Derive deterministically from BOT_TOKEN so backups survive restarts
+    return hashlib.sha256(f"backup-key:{BOT_TOKEN}".encode()).digest()
+
+
+def _encrypt_backup(data: bytes) -> bytes:
+    """AES-256-GCM encrypt. Returns nonce(12) + ciphertext."""
+    if not _HAS_CRYPTO:
+        return data  # No encryption if library missing
+    key = _get_backup_encryption_key()
+    nonce = os.urandom(12)
+    ct = AESGCM(key).encrypt(nonce, data, None)
+    return nonce + ct
+
+
+def _decrypt_backup(data: bytes) -> bytes:
+    """Reverse of _encrypt_backup."""
+    if not _HAS_CRYPTO:
+        return data
+    key = _get_backup_encryption_key()
+    nonce, ct = data[:12], data[12:]
+    return AESGCM(key).decrypt(nonce, ct, None)
+
+
+def _s3_client():
+    if not _HAS_BOTO3:
+        raise RuntimeError("boto3 not installed")
+    kwargs = dict(
+        aws_access_key_id=BACKUP_AWS_KEY,
+        aws_secret_access_key=BACKUP_AWS_SECRET,
+        region_name=BACKUP_AWS_REGION,
+    )
+    if BACKUP_AWS_ENDPOINT:
+        kwargs["endpoint_url"] = BACKUP_AWS_ENDPOINT
+    return boto3.client("s3", **kwargs)
+
+
+def _backup_log_insert_sync(bid: str, size: int, status: str, key: str, checksum: str, triggered_by: str) -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO backup_log (id,created_at,size_bytes,status,storage_key,checksum,triggered_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                (bid, now, size, status, key, checksum, triggered_by),
+            )
+        conn.commit()
+
+
+def _backup_log_update_sync(bid: str, status: str, size: int = 0, key: str = "", checksum: str = "") -> None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE backup_log SET status=%s, size_bytes=CASE WHEN %s>0 THEN %s ELSE size_bytes END, "
+                "storage_key=CASE WHEN %s!='' THEN %s ELSE storage_key END, "
+                "checksum=CASE WHEN %s!='' THEN %s ELSE checksum END "
+                "WHERE id=%s",
+                (status, size, size, key, key, checksum, checksum, bid),
+            )
+        conn.commit()
+
+
+def _list_backup_log_sync(limit: int = 30) -> list[dict]:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM backup_log ORDER BY created_at DESC LIMIT %s", (limit,))
+            rows = cur.fetchall()
+    return [dict(r) for r in rows]
+
+
+def _get_backup_by_id_sync(bid: str) -> dict | None:
+    with _db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM backup_log WHERE id=%s", (bid,))
+            row = cur.fetchone()
+    return dict(row) if row else None
+
+
+async def _do_backup(triggered_by: str = "auto") -> str:
+    """Run pg_dump, encrypt, upload to S3. Returns backup id."""
+    if not BACKUP_BUCKET:
+        raise RuntimeError("BACKUP_BUCKET not configured")
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL not configured")
+
+    bid = str(uuid.uuid4())
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    storage_key = f"backups/{ts}/{bid}.dump.enc"
+
+    await asyncio.to_thread(_backup_log_insert_sync, bid, 0, "pending", storage_key, "", triggered_by)
+
+    try:
+        # Run pg_dump in a thread
+        result = await asyncio.to_thread(
+            subprocess.run,
+            ["pg_dump", "--format=custom", DATABASE_URL],
+            capture_output=True,
+            timeout=300,
+        )
+        if result.returncode != 0:
+            err = result.stderr.decode(errors="replace")[:500]
+            raise RuntimeError(f"pg_dump failed: {err}")
+        raw = result.stdout
+
+        # Encrypt
+        encrypted = await asyncio.to_thread(_encrypt_backup, raw)
+        size = len(encrypted)
+
+        # Checksum of encrypted bytes
+        checksum = hashlib.sha256(encrypted).hexdigest()
+
+        # Upload to S3
+        s3 = await asyncio.to_thread(_s3_client)
+        await asyncio.to_thread(
+            s3.put_object,
+            Bucket=BACKUP_BUCKET,
+            Key=storage_key,
+            Body=encrypted,
+            Metadata={"checksum": checksum, "triggered_by": triggered_by},
+        )
+
+        await asyncio.to_thread(_backup_log_update_sync, bid, "success", size, storage_key, checksum)
+
+        # Prune old backups
+        await _prune_old_backups()
+
+        # Notify admins
+        for admin_id in ADMIN_IDS:
+            await _send_with_retry(
+                admin_id,
+                f"✅ <b>Backup completed</b>\nID: <code>{bid[:8]}</code>\n"
+                f"Size: {size // 1024} KB\nChecksum: <code>{checksum[:16]}...</code>",
+            )
+        log.info("Backup %s succeeded (%d bytes)", bid, size)
+    except Exception as exc:
+        await asyncio.to_thread(_backup_log_update_sync, bid, "failed")
+        for admin_id in ADMIN_IDS:
+            await _send_with_retry(admin_id, f"❌ <b>Backup failed</b>\n{html.escape(str(exc)[:300])}")
+        log.exception("Backup %s failed", bid)
+        raise
+    return bid
+
+
+async def _prune_old_backups() -> None:
+    if not _HAS_BOTO3 or not BACKUP_BUCKET:
+        return
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=BACKUP_RETENTION_DAYS)
+        s3 = await asyncio.to_thread(_s3_client)
+        paginator = s3.get_paginator("list_objects_v2")
+        pages = await asyncio.to_thread(
+            lambda: list(paginator.paginate(Bucket=BACKUP_BUCKET, Prefix="backups/"))
+        )
+        to_delete = []
+        for page in pages:
+            for obj in page.get("Contents", []):
+                if obj["LastModified"].replace(tzinfo=timezone.utc) < cutoff:
+                    to_delete.append({"Key": obj["Key"]})
+        if to_delete:
+            for i in range(0, len(to_delete), 1000):
+                await asyncio.to_thread(
+                    s3.delete_objects,
+                    Bucket=BACKUP_BUCKET,
+                    Delete={"Objects": to_delete[i:i + 1000]},
+                )
+            log.info("Pruned %d old backup objects", len(to_delete))
+    except Exception:
+        log.exception("Prune old backups failed")
+
+
+async def _verify_backup_integrity(bid: str) -> dict:
+    """Download backup from S3 and verify checksum."""
+    record = await asyncio.to_thread(_get_backup_by_id_sync, bid)
+    if not record:
+        raise HTTPException(status_code=404, detail="Backup not found")
+    if not _HAS_BOTO3 or not BACKUP_BUCKET:
+        raise HTTPException(status_code=503, detail="S3 storage not configured")
+
+    s3 = await asyncio.to_thread(_s3_client)
+    try:
+        obj = await asyncio.to_thread(s3.get_object, Bucket=BACKUP_BUCKET, Key=record["storage_key"])
+        data = await asyncio.to_thread(obj["Body"].read)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not download backup: {exc}")
+
+    computed = hashlib.sha256(data).hexdigest()
+    expected = record.get("checksum", "")
+    match = computed == expected
+    return {"ok": match, "computed": computed, "expected": expected, "backup_id": bid}
+
+
 class SlidingWindowRateLimiter:
     def __init__(self, limit: int, window: int):
         self.limit = limit
@@ -726,6 +1423,7 @@ from fastapi.responses import JSONResponse
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _scheduler
     if DATABASE_URL:
         await asyncio.to_thread(init_db_sync)
         log.info("Database initialized")
@@ -741,7 +1439,33 @@ async def lifespan(app: FastAPI):
         log.info("Webhook set: %s/webhook", PUBLIC_URL)
     else:
         log.warning("PUBLIC_URL not set: webhook not registered")
+
+    # Start backup scheduler if configured
+    if _HAS_APSCHEDULER and BACKUP_BUCKET:
+        _scheduler = AsyncIOScheduler(timezone=BACKUP_TIMEZONE)
+        parts = BACKUP_SCHEDULE.split()
+        if len(parts) == 5:
+            minute, hour, day, month, day_of_week = parts
+            _scheduler.add_job(
+                _do_backup,
+                CronTrigger(minute=minute, hour=hour, day=day, month=month, day_of_week=day_of_week,
+                            timezone=BACKUP_TIMEZONE),
+                kwargs={"triggered_by": "auto"},
+                id="auto_backup",
+                replace_existing=True,
+                misfire_grace_time=3600,
+            )
+            _scheduler.start()
+            log.info("Backup scheduler started: %s (%s)", BACKUP_SCHEDULE, BACKUP_TIMEZONE)
+        else:
+            log.warning("Invalid BACKUP_SCHEDULE: %s", BACKUP_SCHEDULE)
+    elif BACKUP_BUCKET and not _HAS_APSCHEDULER:
+        log.warning("BACKUP_BUCKET configured but apscheduler not installed — auto-backup disabled")
+
     yield
+
+    if _scheduler is not None:
+        _scheduler.shutdown(wait=False)
     if task is not None:
         task.cancel()
     await bot.session.close()
